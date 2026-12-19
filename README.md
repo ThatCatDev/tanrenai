@@ -414,6 +414,11 @@ tanrenai-server serve --gpu-url http://gpu-host:11435 --memory --port 8080
 tanrenai run model-name --agent --memory --server-url http://backend-host:8080
 ```
 
+An explicit `--server-url` (or `TANRENAI_SERVER_URL`, when no stored login
+overrides it) is always used as given — no `tanrenai login` needed for your own
+backend. `tanrenai serve` runs the GPU server and backend together in one
+process, which is the simplest way to share a GPU box on your network.
+
 ## Cloud Deployment (vast.ai)
 
 Deploy the GPU server to vast.ai, run the backend as a Docker container, and connect the CLI. The three tiers communicate over a Headscale/Tailscale mesh network — no public IPs needed.

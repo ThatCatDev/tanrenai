@@ -24,16 +24,25 @@ const (
 // resolveSessionMode applies the approved policy:
 //
 //  1. --local flag always forces local (escape hatch, even if logged in).
-//  2. Otherwise, if credentials are present, use the remote platform.
-//  3. Otherwise, fall back to local with a one-line hint.
+//  2. Otherwise, if the user explicitly named a backend (--server-url or
+//     TANRENAI_SERVER_URL), use it — that is how a self-hosted
+//     `tanrenai serve` on another machine is reached, and it needs no login.
+//  3. Otherwise, if credentials are present, use the remote platform.
+//  4. Otherwise, fall back to local with a one-line hint.
 func resolveSessionMode(p runParams, log *startupLog) sessionMode {
 	if p.local {
 		return sessionModeLocal
 	}
+	if serverURLExplicit {
+		log.Info("Using backend at " + serverURL)
+
+		return sessionModeRemote
+	}
 	if authToken != "" {
 		return sessionModeRemote
 	}
-	log.Info("Not logged in — using local GPU. Run `tanrenai login` to use the hosted service.")
+	log.Info("Not logged in — using local GPU. Run `tanrenai login` to use the hosted service, or pass --server-url to use your own backend.")
+
 	return sessionModeLocal
 }
 

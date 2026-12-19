@@ -10,7 +10,11 @@ import (
 
 var (
 	serverURL string
-	authToken string // populated from stored credentials
+	// serverURLExplicit is true when the user pointed the CLI at a backend
+	// themselves (--server-url flag or TANRENAI_SERVER_URL), as opposed to
+	// the built-in default or a URL remembered from `tanrenai login`.
+	serverURLExplicit bool
+	authToken         string // populated from stored credentials
 )
 
 var rootCmd = &cobra.Command{
@@ -23,9 +27,12 @@ var rootCmd = &cobra.Command{
 	SilenceUsage: true,
 	PersistentPreRun: func(cmd *cobra.Command, args []string) {
 		// Environment variable fallback: flag wins if explicitly set
-		if !cmd.Flags().Changed("server-url") {
+		flagSet := cmd.Flags().Changed("server-url")
+		serverURLExplicit = flagSet
+		if !flagSet {
 			if v := os.Getenv("TANRENAI_SERVER_URL"); v != "" {
 				serverURL = v
+				serverURLExplicit = true
 			}
 		}
 
@@ -37,8 +44,11 @@ var rootCmd = &cobra.Command{
 		if err != nil {
 			return
 		}
-		if !cmd.Flags().Changed("server-url") && creds.ServerURL != "" {
+		if !flagSet && creds.ServerURL != "" {
+			// A stored login outranks the env var (unchanged precedence),
+			// so the URL is no longer one the user named for this run.
 			serverURL = creds.ServerURL
+			serverURLExplicit = false
 		}
 		refreshed, rerr := maybeRefreshCredentials(creds)
 		if rerr != nil {
