@@ -203,7 +203,8 @@ const (
 // granular the approval should be.
 func ToolRisk(toolName string) ToolRiskLevel {
 	switch toolName {
-	case "file_read", "list_dir", "find_files", "grep_search", "git_info":
+	case "file_read", "list_dir", "find_files", "grep_search", "git_info",
+		"rlm_list", "rlm_peek", "rlm_grep", "rlm_query", "rlm_load":
 		return RiskReadOnly
 	case "file_write", "patch_file":
 		return RiskWrite
@@ -222,7 +223,7 @@ func ApprovalKey(toolName string) string {
 	switch toolName {
 	case "shell_exec":
 		return "command"
-	case "file_write", "patch_file", "file_read":
+	case "file_write", "patch_file", "file_read", "rlm_load":
 		return "path"
 	default:
 		return ""

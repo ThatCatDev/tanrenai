@@ -23,6 +23,7 @@ import (
 	"github.com/ThatCatDev/tanrenai/shared/agent"
 	"github.com/ThatCatDev/tanrenai/shared/apiclient"
 	"github.com/ThatCatDev/tanrenai/shared/pkg/api"
+	"github.com/ThatCatDev/tanrenai/shared/rlm"
 	"github.com/ThatCatDev/tanrenai/shared/scrolls"
 	"github.com/ThatCatDev/tanrenai/shared/tools"
 	"github.com/spf13/cobra"
@@ -170,13 +171,15 @@ func parseRunParams(cmd *cobra.Command, model string) (runParams, error) {
 	gpuLayers, _ := cmd.Flags().GetInt("gpu-layers")
 	flashAttn, _ := cmd.Flags().GetBool("flash-attn")
 	swarmMode, _ := cmd.Flags().GetBool("swarm")
+	rlmMode, _ := cmd.Flags().GetBool("rlm")
+	rlmParallel, _ := cmd.Flags().GetInt("rlm-parallel")
 	cpuMoE, _ := cmd.Flags().GetBool("cpu-moe")
 	noKVOffload, _ := cmd.Flags().GetBool("no-kv-offload")
 	fitVRAM, _ := cmd.Flags().GetBool("fit")
 	pipeFormat, _ := cmd.Flags().GetString("format")
 
-	// Swarm mode implies agent mode.
-	if swarmMode {
+	// Swarm and RLM modes imply agent mode (RLM works through tools).
+	if swarmMode || rlmMode {
 		agentMode = true
 	}
 
@@ -203,6 +206,8 @@ func parseRunParams(cmd *cobra.Command, model string) (runParams, error) {
 		noScrolls:      noScrolls,
 		thinking:       thinking,
 		swarmMode:      swarmMode,
+		rlmMode:        rlmMode,
+		rlmParallel:    rlmParallel,
 		local:          local,
 		gpuLayers:      gpuLayers,
 		flashAttn:      flashAttn,
@@ -814,6 +819,8 @@ type runParams struct {
 	noScrolls      bool
 	thinking       bool
 	swarmMode      bool
+	rlmMode        bool // --rlm: keep large inputs outside the context window
+	rlmParallel    int  // --rlm-parallel: concurrent RLM sub-calls
 	local          bool
 	gpuLayers      int
 	flashAttn      bool
@@ -850,6 +857,12 @@ type sessionDeps struct {
 	// for programmatic consumers, instead of the default text-mode mix.
 	// Only consulted from pipe.go — TUI sessions ignore it.
 	pipeFormat string
+	// rlm is non-nil when --rlm is on: the out-of-window context store and
+	// recursive query engine for this session.
+	rlm *rlm.Runtime
+	// rlmProgress, when set by a frontend, is told about each finished
+	// rlm_query sub-call so a long recursive read isn't silent.
+	rlmProgress func(done, total int)
 }
 
 // setupSession initialises the backend client, model, context manager,
@@ -947,6 +960,25 @@ func setupSession(ctx context.Context, p runParams, log *startupLog) (*sessionDe
 		toolsBudget = 4000
 	}
 
+	// RLM: large inputs live in a store outside the prompt and the model
+	// reaches them through tools. Sub-calls go through deps.streamFn,
+	// which is assigned further down — hence the lazy lookup.
+	if p.rlmMode && p.agentMode {
+		toolsBudget += rlmToolsBudget
+		deps.rlm = rlm.New(rlm.Config{
+			Complete: rlmCompleteViaStream(func() agent.StreamingCompletionFunc { return deps.streamFn }),
+			Estimator: estimator,
+			CtxSize:   ctxSize,
+			Parallel:  p.rlmParallel,
+			OnSubCall: func(done, total int) {
+				if deps.rlmProgress != nil {
+					deps.rlmProgress(done, total)
+				}
+			},
+		})
+		log.Info(fmt.Sprintf("RLM enabled — inputs over ~%d tokens are kept outside the context window", deps.rlm.OffloadTokens))
+	}
+
 	mgr := chatctx.NewManager(chatctx.Config{
 		CtxSize:        ctxSize,
 		ResponseBudget: p.responseBudget,
@@ -955,7 +987,7 @@ func setupSession(ctx context.Context, p runParams, log *startupLog) (*sessionDe
 	deps.mgr = mgr
 
 	for _, path := range p.contextFiles {
-		msg, loadErr := loadContextFile(mgr, path)
+		msg, loadErr := loadContextFileRLM(mgr, deps.rlm, path)
 		if loadErr != nil {
 			log.Warn(fmt.Sprintf("Failed to load context file %s: %v", path, loadErr))
 		} else {
@@ -993,6 +1025,9 @@ func setupSession(ctx context.Context, p runParams, log *startupLog) (*sessionDe
 	// Configure system prompt
 	if p.agentMode {
 		agentSystem := defaultAgentSystemPrompt
+		if deps.rlm != nil {
+			agentSystem += "\n\n" + rlmSystemPrompt(deps.rlm)
+		}
 		if p.systemPrompt != "" {
 			agentSystem += "\n\n" + p.systemPrompt
 		}
@@ -1006,6 +1041,11 @@ func setupSession(ctx context.Context, p runParams, log *startupLog) (*sessionDe
 		procMgr := tools.NewProcessManager()
 		if st, ok := registry.Get("shell_exec").(*tools.ShellExecTool); ok {
 			st.ProcessManager = procMgr
+		}
+		if deps.rlm != nil {
+			// Adds the rlm_* tools and makes every tool's oversized
+			// output land in the store instead of the context.
+			deps.rlm.Register(registry)
 		}
 		deps.registry = registry
 		deps.procMgr = procMgr
@@ -1108,6 +1148,16 @@ func assignToTUI(t *tuiApp, deps *sessionDeps) {
 	t.enableThinking = deps.enableThinking
 	t.agentMode = deps.agentMode
 	t.swarmMode = deps.swarmMode
+	t.rlm = deps.rlm
+	if deps.rlm != nil {
+		// A recursive read can take minutes; show it moving.
+		deps.rlmProgress = func(done, total int) {
+			t.app.QueueUpdateDraw(func() {
+				t.statusText = fmt.Sprintf("rlm_query | sub-call %d/%d", done, total)
+				t.updateStatusBar()
+			})
+		}
+	}
 	t.completeFn = deps.completeFn
 	t.streamFn = deps.streamFn
 	if deps.cleanupFn != nil {
@@ -1138,6 +1188,8 @@ func addRunFlags(cmd *cobra.Command) {
 	cmd.Flags().Bool("pipe", false, "non-interactive pipe mode: read from stdin, write to stdout")
 	cmd.Flags().String("format", "text", "pipe output format: 'text' (default, with ---END--- delimiters and bracketed stderr status) or 'json' (JSONL events on stdout for programmatic consumers)")
 	cmd.Flags().Bool("swarm", false, "multi-agent swarm mode: orchestrator plans, workers execute with fresh contexts")
+	cmd.Flags().Bool("rlm", false, "recursive language model mode: keep large files, tool output and pastes outside the context window and work on them with rlm_* tools (implies --agent)")
+	cmd.Flags().Int("rlm-parallel", 1, "concurrent sub-model calls for rlm_query (raise only if the server has that many inference slots)")
 }
 
 var _ = time.Now

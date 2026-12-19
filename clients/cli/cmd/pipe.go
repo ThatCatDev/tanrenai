@@ -17,6 +17,7 @@ import (
 	"github.com/ThatCatDev/tanrenai/shared/agent"
 	"github.com/ThatCatDev/tanrenai/shared/apiclient"
 	"github.com/ThatCatDev/tanrenai/shared/pkg/api"
+	"github.com/ThatCatDev/tanrenai/shared/rlm"
 	"github.com/ThatCatDev/tanrenai/shared/scrolls"
 	"github.com/ThatCatDev/tanrenai/shared/tools"
 )
@@ -282,6 +283,9 @@ func runPipeLoop(ctx context.Context, deps *sessionDeps) error {
 	scanner := bufio.NewScanner(os.Stdin)
 	scanner.Buffer(make([]byte, 0, 1024*1024), 1024*1024)
 	em := newPipeEmitter(deps.pipeFormat)
+	deps.rlmProgress = func(done, total int) {
+		em.Status("rlm sub-call %d/%d", done, total)
+	}
 
 	for {
 		input, eof := readPipeMessage(scanner)
@@ -345,7 +349,7 @@ func runPipeTurn(ctx context.Context, deps *sessionDeps, em pipeEmitter, input s
 		em.GenRate(tokens, tps)
 	}()
 
-	deps.mgr.Append(api.Message{Role: "user", Content: input})
+	deps.mgr.Append(api.Message{Role: "user", Content: offloadUserInput(deps.rlm, input)})
 
 	// Match scrolls.
 	if deps.scrollsEnabled {
@@ -651,6 +655,8 @@ func buildPipeSwarmConfig(deps *sessionDeps, em pipeEmitter) agent.SwarmConfig {
 		workerTools = deps.registry.Subset(
 			"file_read", "file_write", "patch_file",
 			"list_dir", "grep_search", "shell_exec",
+			// RLM tools — present only when --rlm is on (Subset skips unknown names).
+			rlm.ToolList, rlm.ToolPeek, rlm.ToolGrep, rlm.ToolQuery, rlm.ToolLoad,
 		)
 	}
 

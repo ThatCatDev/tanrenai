@@ -20,6 +20,13 @@ type Tool interface {
 type Registry struct {
 	tools map[string]Tool
 	order []string
+
+	// PostProcess, if set, is applied by the agent loop to every tool
+	// result before it is shown to the model or the UI. It lets a session
+	// rewrite results uniformly (e.g. RLM moving oversized output out of the
+	// context window) no matter how the tool is implemented or whether it
+	// was swapped via Replace. Subset copies it.
+	PostProcess func(toolName string, result *ToolResult) *ToolResult
 }
 
 // NewRegistry creates an empty Registry.
@@ -77,6 +84,7 @@ func (r *Registry) APITools() []api.Tool {
 // Unknown names are silently skipped.
 func (r *Registry) Subset(names ...string) *Registry {
 	sub := NewRegistry()
+	sub.PostProcess = r.PostProcess
 	for _, name := range names {
 		if t := r.tools[name]; t != nil {
 			sub.Register(t)

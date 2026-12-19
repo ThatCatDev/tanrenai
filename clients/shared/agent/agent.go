@@ -156,6 +156,12 @@ func processToolCalls(ctx context.Context, toolCalls []api.ToolCall, registry *t
 			}
 		}
 
+		if registry.PostProcess != nil {
+			if processed := registry.PostProcess(tc.Function.Name, result); processed != nil {
+				result = processed
+			}
+		}
+
 		key := toolCallKey(tc)
 		if result.IsError {
 			errorCounts[key]++

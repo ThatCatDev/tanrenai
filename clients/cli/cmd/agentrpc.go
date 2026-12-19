@@ -19,6 +19,7 @@ import (
 	"github.com/ThatCatDev/tanrenai/shared/agent"
 	"github.com/ThatCatDev/tanrenai/shared/apiclient"
 	"github.com/ThatCatDev/tanrenai/shared/pkg/api"
+	"github.com/ThatCatDev/tanrenai/shared/rlm"
 	"github.com/ThatCatDev/tanrenai/shared/scrolls"
 	"github.com/ThatCatDev/tanrenai/shared/tools"
 )
@@ -35,6 +36,7 @@ type rpcInitMsg struct {
 	Model            string   `json:"model"`
 	AgentMode        bool     `json:"agentMode"`
 	SwarmMode        bool     `json:"swarmMode"`
+	RLMMode          bool     `json:"rlmMode,omitempty"` // optional: same as the CLI's --rlm
 	EnableMemory     bool     `json:"enableMemory"`
 	EnableScrolls    bool     `json:"enableScrolls"`
 	InterceptedTools []string `json:"interceptedTools"`
@@ -838,8 +840,9 @@ func runAgentRPC(ctx context.Context) error {
 	p := runParams{
 		model:         init.Model,
 		systemPrompt:  init.SystemPrompt,
-		agentMode:     init.AgentMode || init.SwarmMode,
+		agentMode:     init.AgentMode || init.SwarmMode || init.RLMMode,
 		swarmMode:     init.SwarmMode,
+		rlmMode:       init.RLMMode,
 		memoryEnabled: init.EnableMemory,
 		maxIterations: init.MaxIterations,
 		thinking:      true,
@@ -1100,7 +1103,7 @@ func runRPCTurn(ctx context.Context, deps *sessionDeps, srv *rpcServer, input st
 	if len(images) > 0 {
 		deps.mgr.Append(api.NewMultimodalMessage("user", input, images))
 	} else {
-		deps.mgr.Append(api.Message{Role: "user", Content: input})
+		deps.mgr.Append(api.Message{Role: "user", Content: offloadUserInput(deps.rlm, input)})
 	}
 
 	if deps.scrollsEnabled {
@@ -1319,6 +1322,8 @@ func buildRPCSwarmConfig(ctx context.Context, deps *sessionDeps, srv *rpcServer)
 		workerTools = deps.registry.Subset(
 			"file_read", "file_write", "patch_file",
 			"list_dir", "grep_search", "shell_exec",
+			// RLM tools — present only when --rlm is on (Subset skips unknown names).
+			rlm.ToolList, rlm.ToolPeek, rlm.ToolGrep, rlm.ToolQuery, rlm.ToolLoad,
 		)
 	}
 
@@ -1515,7 +1520,7 @@ func handleContextAdd(srv *rpcServer, deps *sessionDeps, msg rpcContextAddReqMsg
 
 		return
 	}
-	if _, err := loadContextFile(deps.mgr, msg.Path); err != nil {
+	if _, err := loadContextFileRLM(deps.mgr, deps.rlm, msg.Path); err != nil {
 		_ = srv.write(rpcAckMsg{Type: "ack", RequestID: msg.RequestID, Op: "context_add", OK: false, Error: err.Error()})
 
 		return
