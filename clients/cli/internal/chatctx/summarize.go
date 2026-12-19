@@ -49,10 +49,20 @@ func (m *Manager) Summarize(ctx context.Context, complete CompletionFunc) error 
 		return nil
 	}
 
-	// Figure out which messages are being evicted (won't fit in window)
+	// Figure out which messages are being evicted (won't fit in window).
+	// This must use the same budget as Messages() and NeedsSummary() —
+	// tools, scrolls and memories included. If it assumed more room than
+	// Messages() really has, the messages in the gap would be left out of
+	// the prompt without ever being summarised (or archived).
 	systemMsgs := m.buildSystemMessages()
 	systemTokens := m.estimator.EstimateMessages(systemMsgs)
-	available := m.cfg.CtxSize - systemTokens - m.cfg.ResponseBudget
+	available := m.cfg.CtxSize - systemTokens - m.cfg.ResponseBudget - m.cfg.ToolsBudget
+	if len(m.scrolls) > 0 {
+		available -= m.estimator.EstimateMessages(m.scrolls)
+	}
+	if len(m.memories) > 0 {
+		available -= m.estimator.EstimateMessages(m.memories)
+	}
 
 	if m.summary != "" {
 		sm := api.Message{
@@ -144,7 +154,10 @@ func (m *Manager) Summarize(ctx context.Context, complete CompletionFunc) error 
 
 	m.summary = resp.Choices[0].Message.Content
 
-	// Remove the summarized messages from history
+	// Remove the summarized messages from history. Everything before the
+	// cutoff goes — including any messages the 50% cap kept out of the
+	// summary itself — so archive all of it.
+	m.archive(m.history[:cutoff])
 	m.history = m.history[cutoff:]
 
 	return nil
@@ -226,6 +239,7 @@ func (m *Manager) SummarizeNow(ctx context.Context, complete CompletionFunc) (in
 	}
 
 	m.summary = resp.Choices[0].Message.Content
+	m.archive(m.history[:cutoff])
 	m.history = m.history[cutoff:]
 
 	return len(toSummarize), nil
@@ -401,18 +415,31 @@ func (m *Manager) CompactInFlight(ctx context.Context, msgs []api.Message, compl
 // main agent path calls this — subagent paths (swarm workers, verifier)
 // skip it so their compactions stay scoped to their transient msgs.
 //
-// rewritten is the slice CompactInFlight returned; newSummary is the
-// freshly-generated summary text. The Manager's stored history is replaced
-// with the rewritten slice's tail (everything after its leading system
-// block) so a subsequent Manager.Messages() call rebuilds an accurate
-// window from the post-fold state.
-func (m *Manager) AbsorbMidTurnCompaction(rewritten []api.Message, newSummary string) {
+// before is the slice that was passed to CompactInFlight, rewritten is the
+// slice it returned, and newSummary is the freshly-generated summary text.
+// The Manager's stored history is replaced with the rewritten slice's tail
+// (everything after its leading system block) so a subsequent
+// Manager.Messages() call rebuilds an accurate window from the post-fold
+// state. The messages that were in before but did not survive into
+// rewritten are handed to the archiver.
+func (m *Manager) AbsorbMidTurnCompaction(before, rewritten []api.Message, newSummary string) {
 	m.summary = newSummary
 	historyStart := 0
 	for historyStart < len(rewritten) && rewritten[historyStart].Role == "system" {
 		historyStart++
 	}
 	tail := rewritten[historyStart:]
+
+	// CompactInFlight keeps a suffix of the history, so whatever sits
+	// between before's system block and that suffix is what was folded.
+	beforeStart := 0
+	for beforeStart < len(before) && before[beforeStart].Role == "system" {
+		beforeStart++
+	}
+	if foldedEnd := len(before) - len(tail); foldedEnd > beforeStart {
+		m.archive(before[beforeStart:foldedEnd])
+	}
+
 	newHistory := make([]api.Message, len(tail))
 	copy(newHistory, tail)
 	m.history = newHistory

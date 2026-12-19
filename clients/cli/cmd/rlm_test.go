@@ -13,6 +13,7 @@ import (
 	"github.com/ThatCatDev/tanrenai/shared/apiclient"
 	"github.com/ThatCatDev/tanrenai/shared/pkg/api"
 	"github.com/ThatCatDev/tanrenai/shared/rlm"
+	"github.com/ThatCatDev/tanrenai/shared/tools"
 )
 
 func newRLMTestRuntime() *rlm.Runtime {
@@ -193,5 +194,46 @@ func TestRLMCompleteViaStreamErrors(t *testing.T) {
 	}
 	if _, err := rlmCompleteViaStream(func() agent.StreamingCompletionFunc { return midStream })(ctx, &api.ChatCompletionRequest{}); !errors.Is(err, boom) {
 		t.Errorf("a mid-stream error must fail the sub-call rather than return a partial answer, got %v", err)
+	}
+}
+
+// TestCompactedTurnsStayRecoverable runs the whole path the session wires
+// up: a detail the summary loses is still found by the model's own tool.
+func TestCompactedTurnsStayRecoverable(t *testing.T) {
+	est := chatctx.NewTokenEstimator()
+	mgr := chatctx.NewManager(chatctx.Config{CtxSize: 1000, ResponseBudget: 100}, est)
+	rt := rlm.New(rlm.Config{CtxSize: 1000, Estimator: est})
+	mgr.SetArchiver(rt.ArchiveMessages)
+
+	mgr.Append(api.Message{Role: "user", Content: "Remember: the rollback tag is v2.4.17-hotfix3."})
+	mgr.Append(api.Message{Role: "assistant", Content: "Got it."})
+	for i := 0; i < 12; i++ {
+		mgr.Append(api.Message{Role: "user", Content: strings.Repeat("unrelated chatter ", 60)})
+	}
+	lossy := func(context.Context, *api.ChatCompletionRequest) (*api.ChatCompletionResponse, error) {
+		return &api.ChatCompletionResponse{Choices: []api.Choice{{
+			Message: api.Message{Role: "assistant", Content: "The user mentioned a rollback tag and then chatted."},
+		}}}, nil
+	}
+	if err := mgr.Summarize(context.Background(), lossy); err != nil {
+		t.Fatal(err)
+	}
+
+	var prompt strings.Builder
+	for _, m := range mgr.Messages() {
+		prompt.WriteString(m.Content)
+	}
+	if strings.Contains(prompt.String(), "v2.4.17-hotfix3") {
+		t.Fatal("test setup: the exact tag should be gone from the prompt after compaction")
+	}
+
+	reg := tools.NewRegistry()
+	rt.Register(reg)
+	res, err := reg.Get(rlm.ToolGrep).Execute(context.Background(), `{"pattern":"rollback tag","name":"conversation"}`)
+	if err != nil || res.IsError {
+		t.Fatalf("grep failed: %v %v", err, res)
+	}
+	if !strings.Contains(res.Output, "v2.4.17-hotfix3") {
+		t.Errorf("the exact detail should be recoverable from the archive, got %q", res.Output)
 	}
 }

@@ -559,7 +559,7 @@ func (s *rpcServer) maybeCompactInFlight(ctx context.Context, mgr *chatctx.Manag
 		return nil
 	}
 	if persistToManager {
-		mgr.AbsorbMidTurnCompaction(rewritten, newSummary)
+		mgr.AbsorbMidTurnCompaction(msgs, rewritten, newSummary)
 		// Mark that this turn has already reconciled the Manager
 		// mid-flight, so runRPCTurn skips its windowedMsgs-based diff
 		// (which would either drop messages or double-append).

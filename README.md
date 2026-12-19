@@ -340,6 +340,14 @@ tanrenai run <model> --rlm --context-file service.log
 - **Oversized tool output** — from any tool, including MCP tools — is stored
   and replaced by a short notice with a preview.
 - **Oversized messages** you type, paste or pipe are stored the same way.
+- **Long conversations** keep their full text. When older turns are folded
+  into a summary to make room, they are first appended to a context named
+  `conversation`, and the prompt gains a note saying so. The summary gives the
+  model the gist; when it needs an exact detail from earlier — a value, a path,
+  the wording of something — it searches the archive instead of asking you to
+  repeat it. Recall is on demand (the model has to look), `/clear` does not
+  empty the archive, and it lasts for the session only — use `--memory` to
+  remember things across sessions.
 
 The model then uses five extra tools:
 

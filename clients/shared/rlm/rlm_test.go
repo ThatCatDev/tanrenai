@@ -859,3 +859,78 @@ func TestRegisterToolSetAndPrompt(t *testing.T) {
 		t.Error("Subset must carry the RLM tools asked for and the offload hook")
 	}
 }
+
+// ── Conversation archive ────────────────────────────────────────────────
+
+func TestFormatTranscript(t *testing.T) {
+	msgs := []api.Message{
+		{Role: "system", Content: "pinned prompt — must not be archived"},
+		{Role: "user", Content: "deploy key is ZX-99\n"},
+		{Role: "assistant", ToolCalls: []api.ToolCall{{
+			Function: api.ToolCallFunction{Name: "shell_exec", Arguments: `{"command":"ls"}`},
+		}}},
+		{Role: "tool", Name: "shell_exec", Content: "a.txt\nb.txt"},
+		{Role: "assistant", Content: ""}, // nothing to keep
+		{Role: "user", ContentParts: []api.ContentPart{
+			{Type: "text", Text: "what is in this picture?"},
+			{Type: "image_url", ImageURL: &api.ImageURL{URL: "data:image/png;base64,AAAA"}},
+		}},
+		{Role: "assistant", Content: "A cat."},
+	}
+	want := "[user]\ndeploy key is ZX-99\n\n" +
+		"[assistant]\n(called tool shell_exec with {\"command\":\"ls\"})\n\n" +
+		"[tool result: shell_exec]\na.txt\nb.txt\n\n" +
+		"[user]\nwhat is in this picture?\n(image attachment — not archived)\n\n" +
+		"[assistant]\nA cat.\n\n"
+	if got := FormatTranscript(msgs); got != want {
+		t.Errorf("transcript =\n%q\nwant\n%q", got, want)
+	}
+	if strings.Contains(FormatTranscript(msgs), "base64") {
+		t.Error("image data must not be archived")
+	}
+	if FormatTranscript(nil) != "" || FormatTranscript([]api.Message{{Role: "system", Content: "x"}}) != "" {
+		t.Error("nothing to archive should give an empty transcript")
+	}
+}
+
+func TestArchiveMessagesAccumulatesAndIsSearchable(t *testing.T) {
+	r := newTestRuntime(nil)
+	reg := tools.NewRegistry()
+	r.Register(reg)
+
+	r.ArchiveMessages(nil)
+	r.ArchiveMessages([]api.Message{{Role: "system", Content: "only pinned"}})
+	if r.Store.Len() != 0 {
+		t.Fatal("archiving nothing must not create the context")
+	}
+
+	r.ArchiveMessages([]api.Message{
+		{Role: "user", Content: "the staging password hint is 'walrus'"},
+		{Role: "assistant", Content: "Noted."},
+	})
+	first, _ := r.Store.Get(ConversationContext)
+	firstLines := first.LineCount()
+	r.ArchiveMessages([]api.Message{{Role: "user", Content: "second batch"}})
+
+	d, ok := r.Store.Get(ConversationContext)
+	if !ok || r.Store.Len() != 1 {
+		t.Fatalf("want exactly one %q context, have %d", ConversationContext, r.Store.Len())
+	}
+	if d.Lines(1, firstLines) != first.Content {
+		t.Error("earlier archived text (and its line numbers) must not change when more is appended")
+	}
+	if !strings.Contains(d.Content, "second batch") {
+		t.Error("second batch not appended")
+	}
+
+	grep := exec(t, reg, ToolGrep, map[string]any{"pattern": "walrus", "name": ConversationContext, "context_lines": 1}).Output
+	if !strings.Contains(grep, "conversation:1- [user]") || !strings.Contains(grep, "conversation:2: the staging password hint is 'walrus'") {
+		t.Errorf("archived turn not found with its speaker: %q", grep)
+	}
+	if list := exec(t, reg, ToolList, map[string]any{}).Output; !strings.Contains(list, "conversation —") || !strings.Contains(list, "archived in full") {
+		t.Errorf("list = %q", list)
+	}
+	if !strings.Contains(r.SystemPrompt(), `"conversation"`) {
+		t.Error("system prompt should tell the model where compacted turns go")
+	}
+}

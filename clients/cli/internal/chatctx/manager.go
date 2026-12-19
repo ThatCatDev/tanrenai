@@ -45,6 +45,46 @@ type Manager struct {
 	summary      string        // condensed summary of evicted messages
 	memories     []api.Message // injected memory messages from RAG
 	scrolls      []api.Message // injected scroll content
+
+	// archiver, if set, receives every message just before it leaves the
+	// stored history for good (folded into the summary or dropped). It lets
+	// a session keep the full transcript somewhere other than the prompt.
+	archiver func(msgs []api.Message)
+	// archiveNote is pinned into the system block once anything has been
+	// archived, telling the model where the missing turns went.
+	archiveNote string
+	archived    int // messages handed to the archiver so far
+}
+
+// SetArchiver registers a callback that receives messages as they are
+// removed from the stored history by Summarize, SummarizeNow, or
+// AbsorbMidTurnCompaction. Each message is delivered exactly once, in
+// conversation order. Clear does not archive: clearing is a request to
+// forget. Pass nil to disable.
+func (m *Manager) SetArchiver(fn func(msgs []api.Message)) {
+	m.archiver = fn
+}
+
+// SetArchiveNote sets a note that is pinned into the system prompt from the
+// moment the first message is archived. Without it the model has no way to
+// tell that turns it can no longer see still exist somewhere it can reach.
+func (m *Manager) SetArchiveNote(note string) {
+	m.archiveNote = note
+}
+
+// ArchivedCount returns how many messages have been handed to the archiver.
+func (m *Manager) ArchivedCount() int { return m.archived }
+
+// archive hands msgs to the archiver, if any. The slice is copied so the
+// callback may keep it.
+func (m *Manager) archive(msgs []api.Message) {
+	if m.archiver == nil || len(msgs) == 0 {
+		return
+	}
+	out := make([]api.Message, len(msgs))
+	copy(out, msgs)
+	m.archiver(out)
+	m.archived += len(msgs)
 }
 
 // Estimator returns the token estimator used by this manager.
@@ -234,6 +274,12 @@ func (m *Manager) buildSystemMessages() []api.Message {
 
 	for _, cf := range m.contextFiles {
 		parts = append(parts, fmt.Sprintf("[File: %s]\n%s", cf.Path, cf.Content))
+	}
+
+	// Part of the pinned block so every budget calculation accounts for it
+	// and mid-turn compaction carries it along unchanged.
+	if m.archived > 0 && m.archiveNote != "" {
+		parts = append(parts, m.archiveNote)
 	}
 
 	if len(parts) == 0 {

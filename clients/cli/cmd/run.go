@@ -985,6 +985,12 @@ func setupSession(ctx context.Context, p runParams, log *startupLog) (*sessionDe
 		ToolsBudget:    toolsBudget,
 	}, estimator)
 	deps.mgr = mgr
+	if deps.rlm != nil {
+		// Turns compacted out of the prompt are kept in full in the RLM
+		// "conversation" context, so the summary is never the only copy.
+		mgr.SetArchiver(deps.rlm.ArchiveMessages)
+		mgr.SetArchiveNote(rlm.ConversationNote)
+	}
 
 	for _, path := range p.contextFiles {
 		msg, loadErr := loadContextFileRLM(mgr, deps.rlm, path)

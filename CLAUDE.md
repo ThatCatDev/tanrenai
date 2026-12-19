@@ -91,7 +91,7 @@ Four independent Go modules. JSON over HTTP is the contract between them.
 - `agent/` — agent loop with tool calling, streaming, stuck detection. **All agent code lives here** — clients (CLI, desktop) import from shared, never duplicate.
 - `apiclient/` — typed HTTP client to backend (stream.go, client.go)
 - `tools/` — tool registry and implementations
-- `rlm/` — Recursive Language Model support (`--rlm`): an out-of-prompt context store, the `rlm_*` tools, and the recursive map/merge query engine. Hooks in via `tools.Registry.PostProcess` to move oversized tool results out of the context.
+- `rlm/` — Recursive Language Model support (`--rlm`): an out-of-prompt context store, the `rlm_*` tools, and the recursive map/merge query engine. Hooks in via `tools.Registry.PostProcess` to move oversized tool results out of the context, and via `chatctx.Manager.SetArchiver` to keep the full text of compacted conversation turns in the `conversation` context.
 - `pkg/api/` — OpenAI-compatible request/response types
 
 ### Client (`clients/cli/`)
