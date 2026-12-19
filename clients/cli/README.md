@@ -73,6 +73,8 @@ tanrenai pull <url>
 | `--response-budget` | `512` | Tokens reserved for model response |
 | `--context-file` | | Files to load into context (repeatable) |
 | `--max-iterations` | `200` | Max agent tool-call iterations per turn |
+| `--rlm` | `false` | Keep large files, tool output and pastes outside the context window and work on them with `rlm_*` tools (implies `--agent`) |
+| `--rlm-parallel` | `1` | Concurrent sub-model calls for `rlm_query` |
 
 ## REPL Commands
 

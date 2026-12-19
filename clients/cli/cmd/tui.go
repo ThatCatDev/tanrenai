@@ -15,6 +15,7 @@ import (
 	"github.com/ThatCatDev/tanrenai/shared/agent"
 	"github.com/ThatCatDev/tanrenai/shared/apiclient"
 	"github.com/ThatCatDev/tanrenai/shared/pkg/api"
+	"github.com/ThatCatDev/tanrenai/shared/rlm"
 	"github.com/ThatCatDev/tanrenai/shared/scrolls"
 	"github.com/ThatCatDev/tanrenai/shared/tools"
 )
@@ -142,6 +143,7 @@ type tuiApp struct {
 	enableThinking    bool
 	agentMode         bool
 	swarmMode         bool
+	rlm               *rlm.Runtime // non-nil when --rlm is on
 	completeFn        agent.CompletionFunc
 	streamFn          agent.StreamingCompletionFunc
 }

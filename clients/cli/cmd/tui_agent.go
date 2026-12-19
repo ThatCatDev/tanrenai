@@ -15,6 +15,7 @@ import (
 	"github.com/ThatCatDev/tanrenai/client/internal/chatctx"
 	"github.com/ThatCatDev/tanrenai/shared/agent"
 	"github.com/ThatCatDev/tanrenai/shared/pkg/api"
+	"github.com/ThatCatDev/tanrenai/shared/rlm"
 	"github.com/ThatCatDev/tanrenai/shared/scrolls"
 	"github.com/ThatCatDev/tanrenai/shared/tools"
 )
@@ -42,7 +43,7 @@ func (t *tuiApp) startChatTurn(input string) {
 		}
 	}
 
-	t.mgr.Append(api.Message{Role: "user", Content: input})
+	t.mgr.Append(api.Message{Role: "user", Content: offloadUserInput(t.rlm, input)})
 	windowedMsgs := t.mgr.Messages()
 
 	// Estimate input tokens
@@ -289,7 +290,7 @@ func (t *tuiApp) displayDiff(diff string) {
 // ── Planned Agent Turn ──────────────────────────────────────────────────
 
 func (t *tuiApp) startPlannedAgentTurn(input string) {
-	t.mgr.Append(api.Message{Role: "user", Content: input})
+	t.mgr.Append(api.Message{Role: "user", Content: offloadUserInput(t.rlm, input)})
 
 	if t.scrollsEnabled {
 		matched := scrolls.Match(t.allScrolls, input, 3)
@@ -561,7 +562,7 @@ func (t *tuiApp) startPlannedAgentTurn(input string) {
 // ── Swarm Agent Turn ──────────────────────────────────────────────────
 
 func (t *tuiApp) startSwarmAgentTurn(input string) {
-	t.mgr.Append(api.Message{Role: "user", Content: input})
+	t.mgr.Append(api.Message{Role: "user", Content: offloadUserInput(t.rlm, input)})
 
 	t.app.QueueUpdateDraw(func() {
 		t.swarmRunning = true
@@ -661,6 +662,8 @@ func (t *tuiApp) startSwarmAgentTurn(input string) {
 		workerTools = t.registry.Subset(
 			"file_read", "file_write", "patch_file",
 			"list_dir", "grep_search", "shell_exec",
+			// RLM tools — present only when --rlm is on (Subset skips unknown names).
+			rlm.ToolList, rlm.ToolPeek, rlm.ToolGrep, rlm.ToolQuery, rlm.ToolLoad,
 		)
 	}
 

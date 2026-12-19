@@ -233,6 +233,8 @@ Run Flags:
   --ctx-size int        Override context size (0 = auto-detect from model)
   --max-iterations int  Max agent iterations per turn (0 = unlimited)
   --context-file strings  Inject files into context
+  --rlm                 Keep large inputs outside the context window (see "Large Contexts")
+  --rlm-parallel int    Concurrent sub-model calls for rlm_query (default 1)
 ```
 
 ### Pipe Mode
@@ -314,6 +316,48 @@ tanrenai --local run Qwen3-8B-Q4_K_M --agent
 # Force 8192 tokens
 tanrenai --local run Qwen3-8B-Q4_K_M --agent --ctx-size 8192
 ```
+
+## Large Contexts (RLM)
+
+`--rlm` lets a session work with far more text than the model's context window
+holds. It follows the Recursive Language Model idea: big inputs are kept
+*outside* the prompt in a store, and the model reaches them through tools, so
+it only ever sees short handles, excerpts, and distilled answers.
+
+```bash
+# A 1.6 MB log against a 64k-token model
+tanrenai run <model> --rlm --context-file service.log
+
+# Or pipe a huge document in as the message
+(cat report.txt; echo "Summarise the risks section") | tanrenai run <model> --rlm --pipe
+```
+
+`--rlm` implies `--agent`. With it on:
+
+- **Context files** too large to pin (over about an eighth of the window) are
+  loaded into the store instead of the system prompt. Small ones are pinned as
+  before.
+- **Oversized tool output** — from any tool, including MCP tools — is stored
+  and replaced by a short notice with a preview.
+- **Oversized messages** you type, paste or pipe are stored the same way.
+
+The model then uses five extra tools:
+
+| Tool | What it does |
+|------|--------------|
+| `rlm_list` | Lists stored contexts with size and a preview |
+| `rlm_grep` | Regex search with line numbers — instant |
+| `rlm_peek` | Reads exact lines |
+| `rlm_query` | Hands a question to a sub-model that reads the context for it. If the range doesn't fit one window it is split, each part is mined for notes, and the notes are merged recursively until they fit |
+| `rlm_load` | Loads a file of any size as a context instead of `file_read` |
+
+`rlm_grep` and `rlm_peek` cost nothing. `rlm_query` reads every token of the
+range it is given, so it takes as long as the model needs to process that much
+text — roughly a minute per window-full on a mid-range GPU. One query is capped
+at 64 sub-model calls; past that the model is told to narrow the range.
+`--rlm-parallel` only helps if the server has that many inference slots.
+
+Stored contexts live in memory for the session; they are not written to disk.
 
 ## GPU Acceleration
 

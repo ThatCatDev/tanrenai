@@ -362,3 +362,64 @@ func hasToolMessage(messages []api.Message) bool {
 
 	return false
 }
+
+// bigOutputTool returns a large result, to exercise Registry.PostProcess.
+type bigOutputTool struct{}
+
+func (bigOutputTool) Name() string                { return "big_output" }
+func (bigOutputTool) Description() string         { return "returns a lot" }
+func (bigOutputTool) Parameters() json.RawMessage { return json.RawMessage(`{"type":"object"}`) }
+func (bigOutputTool) Execute(context.Context, string) (*tools.ToolResult, error) {
+	return &tools.ToolResult{Output: strings.Repeat("x", 10000)}, nil
+}
+
+func TestRun_RegistryPostProcessRewritesToolResults(t *testing.T) {
+	reg := tools.NewRegistry()
+	reg.Register(bigOutputTool{})
+	reg.PostProcess = func(name string, r *tools.ToolResult) *tools.ToolResult {
+		if name != "big_output" {
+			t.Errorf("PostProcess got tool %q", name)
+		}
+
+		return &tools.ToolResult{Output: "[stored elsewhere]"}
+	}
+
+	calls := 0
+	complete := func(_ context.Context, _ *api.ChatCompletionRequest) (*api.ChatCompletionResponse, error) {
+		calls++
+		if calls == 1 {
+			return &api.ChatCompletionResponse{Choices: []api.Choice{{
+				FinishReason: "tool_calls",
+				Message: api.Message{Role: "assistant", ToolCalls: []api.ToolCall{{
+					ID: "c1", Type: "function",
+					Function: api.ToolCallFunction{Name: "big_output", Arguments: "{}"},
+				}}},
+			}}}, nil
+		}
+
+		return &api.ChatCompletionResponse{Choices: []api.Choice{{
+			FinishReason: "stop", Message: api.Message{Role: "assistant", Content: "all done"},
+		}}}, nil
+	}
+
+	var hookSaw string
+	msgs, err := Run(context.Background(), complete, []api.Message{{Role: "user", Content: "go"}}, Config{
+		Tools: reg,
+		Hooks: Hooks{OnToolResult: func(_ api.ToolCall, r *tools.ToolResult) { hookSaw = r.Output }},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var toolMsg string
+	for _, m := range msgs {
+		if m.Role == "tool" {
+			toolMsg = m.Content
+		}
+	}
+	if toolMsg != "[stored elsewhere]" {
+		t.Errorf("model saw %d chars of tool output, want the rewritten result", len(toolMsg))
+	}
+	if hookSaw != "[stored elsewhere]" {
+		t.Errorf("OnToolResult saw %q, want the rewritten result", hookSaw)
+	}
+}
