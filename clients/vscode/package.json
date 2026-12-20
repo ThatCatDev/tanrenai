@@ -73,6 +73,10 @@
         "title": "Tanrenai: Use My Own Server…"
       },
       {
+        "command": "tanrenai.toggleRlm",
+        "title": "Tanrenai: Toggle Large Contexts (RLM)"
+      },
+      {
         "command": "tanrenai.pickModel",
         "title": "Tanrenai: Choose Model…"
       },
@@ -125,6 +129,11 @@
           "type": "boolean",
           "default": true,
           "description": "Legacy: enable agent mode. Use `tanrenai.mode` instead."
+        },
+        "tanrenai.rlm": {
+          "type": "boolean",
+          "default": false,
+          "markdownDescription": "Large contexts (RLM). Big files, long tool output and older conversation turns are kept outside the model's context window and read back through tools on demand, so a session can work with far more text than the window holds. Same as the CLI's `--rlm`. Changing it reconnects, which starts a new conversation. Toggle with **Tanrenai: Toggle Large Contexts (RLM)** or the footer menu."
         },
         "tanrenai.cliPath": {
           "type": "string",

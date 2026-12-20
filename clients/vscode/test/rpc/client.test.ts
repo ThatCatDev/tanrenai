@@ -45,6 +45,29 @@ const startWith = async (script: string) => {
 };
 
 describe('RPCClient', () => {
+  it.each([
+    [true, 'true'],
+    [false, 'absent'],
+    [undefined, 'absent'],
+  ])('init carries rlmMode only when RLM is on (rlmMode=%s)', async (rlmMode, want) => {
+    // The fake CLI echoes what it saw in the model field of `ready`.
+    const client = new RPCClient({
+      cliPath: process.execPath,
+      args: [
+        '-e',
+        fakeCli(`
+          if (line.type === 'init') {
+            out({ type: 'ready', protocolVersion: 1, tools: [],
+                  model: 'rlmMode' in line ? String(line.rlmMode) : 'absent' });
+          }
+        `),
+      ],
+      subcommand: '',
+    });
+    const ready = await client.start({ model: 'X', agentMode: true, rlmMode });
+    expect(ready.model).toBe(want);
+  });
+
   it('completes the init → ready handshake', async () => {
     const ready = await startWith(`
       if (line.type === 'init') {

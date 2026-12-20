@@ -14,7 +14,7 @@ export type ConnectionState =
   | { status: 'connecting'; progress: ProgressLine[] }
   /** `ownServer` is the URL when the backend is the user's own server
    *  (no account) rather than the hosted service. */
-  | { status: 'connected'; model: string; toolCount: number; ownServer?: string }
+  | { status: 'connected'; model: string; toolCount: number; ownServer?: string; rlm?: boolean }
   | { status: 'error'; message: string };
 
 export type WebviewInbound =
@@ -35,6 +35,8 @@ export type WebviewInbound =
   | { type: 'login' }
   /** Connect to a self-hosted server by URL, without signing in. */
   | { type: 'use_own_server' }
+  /** Turn large contexts (RLM) on or off. */
+  | { type: 'toggle_rlm' }
   | { type: 'logout' }
   | { type: 'reconnect' }
   | { type: 'stop_gpu' }

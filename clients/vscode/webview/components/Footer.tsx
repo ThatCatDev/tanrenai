@@ -8,6 +8,9 @@ interface Props {
   /** URL of the user's own server when that is the backend. The hosted
    *  service's GPU controls and sign-out do not apply there. */
   ownServer?: string;
+  /** Large contexts (RLM) state of the live session. Undefined while not
+   *  connected, where the toggle is not shown. */
+  rlm?: boolean;
   mode: Mode;
   /** Generation throughput for the current/most-recent turn. Null until
    *  the first delta arrives. The footer renders it next to the mode so
@@ -19,7 +22,7 @@ interface Props {
   contextUsage?: ContextUsage | null;
 }
 
-export function Footer({ signedIn, ownServer, mode, tokenRate, contextUsage }: Props) {
+export function Footer({ signedIn, ownServer, rlm, mode, tokenRate, contextUsage }: Props) {
   const [open, setOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -110,6 +113,15 @@ export function Footer({ signedIn, ownServer, mode, tokenRate, contextUsage }: P
             <button role="menuitem" onClick={() => fire(() => send({ type: 'compact_now' }))}>
               Compact now
             </button>
+            {rlm !== undefined && (
+              <button
+                role="menuitem"
+                title="Keep big files, long tool output and older turns outside the context window"
+                onClick={() => fire(() => send({ type: 'toggle_rlm' }))}
+              >
+                Large contexts (RLM): {rlm ? 'On' : 'Off'}
+              </button>
+            )}
             <button
               role="menuitem"
               onClick={() => fire(() => send({ type: 'context_files_open' }))}

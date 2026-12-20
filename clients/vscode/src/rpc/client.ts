@@ -25,6 +25,7 @@ export interface RPCStartOptions {
   model: string;
   agentMode: boolean;
   swarmMode?: boolean;
+  rlmMode?: boolean;
   enableMemory?: boolean;
   enableScrolls?: boolean;
   interceptedTools?: string[];
@@ -119,6 +120,7 @@ export class RPCClient extends EventEmitter {
         model: opts.model,
         agentMode: opts.agentMode,
         swarmMode: opts.swarmMode ?? false,
+        ...(opts.rlmMode ? { rlmMode: true } : {}),
         enableMemory: opts.enableMemory ?? false,
         enableScrolls: opts.enableScrolls ?? false,
         interceptedTools: opts.interceptedTools ?? [],
