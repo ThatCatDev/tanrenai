@@ -69,6 +69,10 @@
         "title": "Tanrenai: Reconnect"
       },
       {
+        "command": "tanrenai.useOwnServer",
+        "title": "Tanrenai: Use My Own Server…"
+      },
+      {
         "command": "tanrenai.pickModel",
         "title": "Tanrenai: Choose Model…"
       },
@@ -100,7 +104,7 @@
         "tanrenai.serverUrl": {
           "type": "string",
           "default": "",
-          "description": "Backend server URL. Empty = use the URL from credentials.json."
+          "markdownDescription": "Backend server URL. Empty = the hosted Tanrenai service (sign-in required). Set it to a machine running `tanrenai serve`, for example `http://192.168.1.50:8080`, to use your own server — no sign-in needed. The command **Tanrenai: Use My Own Server…** sets this for you and checks the server answers."
         },
         "tanrenai.model": {
           "type": "string",

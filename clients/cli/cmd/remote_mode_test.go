@@ -47,3 +47,27 @@ func TestResolveSessionMode(t *testing.T) {
 		})
 	}
 }
+
+// TestSameBackend pins when a stored login token may be sent: only to the
+// backend that issued it. Pointing --server-url at another machine must not
+// hand that machine the platform credential.
+func TestSameBackend(t *testing.T) {
+	cases := []struct {
+		target, login string
+		want          bool
+	}{
+		{"https://api.example.com", "https://api.example.com", true},
+		{"https://api.example.com/", "https://API.example.com", true},
+		{"http://192.168.1.50:8080", "https://api.example.com", false},
+		{"https://api.example.com:8443", "https://api.example.com", false},
+		{"https://evil.example.com", "https://api.example.com", false},
+		{"https://api.example.com.evil.net", "https://api.example.com", false},
+		{"http://192.168.1.50:8080", "", true},
+		{"not a url", "https://api.example.com", false},
+	}
+	for _, tc := range cases {
+		if got := sameBackend(tc.target, tc.login); got != tc.want {
+			t.Errorf("sameBackend(%q, %q) = %v, want %v", tc.target, tc.login, got, tc.want)
+		}
+	}
+}

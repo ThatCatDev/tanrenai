@@ -90,6 +90,7 @@ function renderRoot(state: AppState, dispatch: (a: Action) => void) {
       />
       <Footer
         signedIn={true}
+        ownServer={state.connection.ownServer}
         mode={state.mode}
         tokenRate={state.tokenRate}
         contextUsage={state.contextUsage}

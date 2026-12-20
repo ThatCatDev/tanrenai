@@ -30,6 +30,7 @@ export function activate(context: vscode.ExtensionContext): void {
   context.subscriptions.push(
     vscode.commands.registerCommand('tanrenai.login', () => controller.login()),
     vscode.commands.registerCommand('tanrenai.logout', () => controller.logout()),
+    vscode.commands.registerCommand('tanrenai.useOwnServer', () => controller.useOwnServer()),
     vscode.commands.registerCommand('tanrenai.reconnect', () => controller.reconnect()),
     vscode.commands.registerCommand('tanrenai.pickModel', () => controller.pickModel()),
     vscode.commands.registerCommand('tanrenai.addSelection', () => {
@@ -41,7 +42,8 @@ export function activate(context: vscode.ExtensionContext): void {
     controller.watchEditorSelection(),
   );
 
-  // Auto-connect on activation if credentials exist.
+  // Auto-connect on activation if credentials exist or the user's own
+  // server is configured.
   void controller.connect();
 }
 

@@ -22,7 +22,7 @@ Only the editor-aware tools are intercepted — `file_read` reads from `vscode.w
 
 | Setting | Default | What it does |
 |---|---|---|
-| `tanrenai.serverUrl` | `""` (read from credentials) | Override the backend URL. |
+| `tanrenai.serverUrl` | `""` (hosted service) | Backend URL. Set it to your own server (see below) to use the extension without an account. |
 | `tanrenai.model` | `Qwen3.6-35B-A3B-UD-Q4_K_M` | Default model loaded at session start. |
 | `tanrenai.agentMode` | `true` | Enable tool calling. |
 | `tanrenai.cliPath` | `""` (auto-resolve) | Override the CLI binary. Empty = use the bundled binary, then fall back to `tanrenai` on PATH. |
@@ -34,6 +34,16 @@ Changing any of the above prompts a reconnect (settings only take effect on the 
 - `Tanrenai: Login` — browser-based OAuth, writes credentials to the same `credentials.json` the CLI uses.
 - `Tanrenai: Logout` — disconnects and removes credentials.
 - `Tanrenai: Reconnect` — restarts the subprocess.
+- `Tanrenai: Use My Own Server…` — connect to a machine running `tanrenai serve`, without signing in.
+
+## Using your own server (no account)
+
+Run `tanrenai serve` on any machine with a GPU, then in VS Code run **Tanrenai: Use My Own Server…** (also a button on the "Not signed in" screen and an entry in the footer menu). Enter the URL, for example `http://192.168.1.50:8080`. The extension checks the server answers, lists the models it has, and connects. No sign-in is involved.
+
+- This is the same as setting `tanrenai.serverUrl` and `tanrenai.model` by hand.
+- Any URL that is not the hosted service counts as your own server. A sign-in stored for the hosted service is not sent to it.
+- The server is reached without authentication, so keep it on a network you trust.
+- To go back to the hosted service, run the command again and leave the URL empty.
 
 ## Authentication
 

@@ -5,6 +5,9 @@ import { send } from '../host';
 
 interface Props {
   signedIn: boolean;
+  /** URL of the user's own server when that is the backend. The hosted
+   *  service's GPU controls and sign-out do not apply there. */
+  ownServer?: string;
   mode: Mode;
   /** Generation throughput for the current/most-recent turn. Null until
    *  the first delta arrives. The footer renders it next to the mode so
@@ -16,7 +19,7 @@ interface Props {
   contextUsage?: ContextUsage | null;
 }
 
-export function Footer({ signedIn, mode, tokenRate, contextUsage }: Props) {
+export function Footer({ signedIn, ownServer, mode, tokenRate, contextUsage }: Props) {
   const [open, setOpen] = useState(false);
   const [usageOpen, setUsageOpen] = useState(false);
   const ref = useRef<HTMLDivElement | null>(null);
@@ -120,21 +123,28 @@ export function Footer({ signedIn, mode, tokenRate, contextUsage }: Props) {
               Scrolls…
             </button>
             <div class="footer-menu-divider" />
-            <button role="menuitem" onClick={() => fire(() => send({ type: 'show_gpu_status' }))}>
-              GPU status
+            {!ownServer && (
+              <>
+                <button role="menuitem" onClick={() => fire(() => send({ type: 'show_gpu_status' }))}>
+                  GPU status
+                </button>
+                <button role="menuitem" onClick={() => fire(() => send({ type: 'stop_gpu' }))}>
+                  Stop GPU
+                </button>
+                <button
+                  role="menuitem"
+                  class="menu-danger"
+                  onClick={() => fire(() => send({ type: 'destroy_gpu' }))}
+                >
+                  Destroy GPU…
+                </button>
+                <div class="footer-menu-divider" />
+              </>
+            )}
+            <button role="menuitem" onClick={() => fire(() => send({ type: 'use_own_server' }))}>
+              {ownServer ? 'Change server…' : 'Use my own server…'}
             </button>
-            <button role="menuitem" onClick={() => fire(() => send({ type: 'stop_gpu' }))}>
-              Stop GPU
-            </button>
-            <button
-              role="menuitem"
-              class="menu-danger"
-              onClick={() => fire(() => send({ type: 'destroy_gpu' }))}
-            >
-              Destroy GPU…
-            </button>
-            <div class="footer-menu-divider" />
-            {signedIn ? (
+            {ownServer ? null : signedIn ? (
               <button role="menuitem" onClick={() => fire(() => send({ type: 'logout' }))}>
                 Sign out
               </button>

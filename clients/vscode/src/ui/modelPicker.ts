@@ -45,6 +45,41 @@ const CURATED: ModelChoice[] = [
 ];
 
 /**
+ * Pick from the models a user's own server reports, with the same
+ * "Custom…" escape hatch (the server can also pull a model by hf:// URI).
+ */
+export async function showServerModelPicker(
+  models: string[],
+  currentModel: string,
+  serverUrl: string,
+): Promise<string | undefined> {
+  const picks: (vscode.QuickPickItem & { value?: string; isCustom?: boolean })[] = [
+    ...models.map((m) => ({ label: m + (m === currentModel ? '  $(check)' : ''), value: m })),
+    { label: '$(edit) Custom…', description: 'Enter a model name or hf:// URI', isCustom: true },
+  ];
+  const choice = await vscode.window.showQuickPick(picks, {
+    title: `Tanrenai — models on ${serverUrl}`,
+    placeHolder: models.length ? 'Pick a model' : 'The server listed no models — enter one',
+    ignoreFocusOut: true,
+  });
+  if (!choice) {
+    return undefined;
+  }
+  if (choice.isCustom) {
+    const custom = await vscode.window.showInputBox({
+      title: 'Custom model identifier',
+      prompt: 'Bare name or hf:// URI',
+      value: currentModel,
+      ignoreFocusOut: true,
+    });
+
+    return custom?.trim() || undefined;
+  }
+
+  return choice.value;
+}
+
+/**
  * Show a quickPick with curated model options plus a "Custom…" escape
  * hatch. Returns the chosen identifier, or undefined if cancelled.
  */
