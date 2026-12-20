@@ -166,9 +166,9 @@ func (t *tuiApp) handleTurnDone(result, windowedMsgs []api.Message, err error) {
 		}
 	}
 
-	if len(result) > len(windowedMsgs) {
-		newMsgs := result[len(windowedMsgs):]
-		t.mgr.AppendMany(newMsgs)
+	// After a mid-turn fold the Manager was already rewritten in flight;
+	// finishTurn installs the result's tail instead of appending.
+	if newMsgs := t.compactor.finishTurn(t.mgr, windowedMsgs, result); len(newMsgs) > 0 {
 		t.displayFinalContent(newMsgs)
 		t.maybePersistMemory(newMsgs)
 	}
@@ -545,6 +545,9 @@ func (t *tuiApp) startPlannedAgentTurn(input string) {
 		},
 	}
 
+	t.compactor.reset(turnCtx)
+	cfg.OnBeforeRequest = t.compactor.beforeRequest(true)
+
 	result, err := agent.RunPlannedStreaming(turnCtx, t.streamFn, windowedMsgs, cfg)
 	flushContent()
 	turnCancel()
@@ -807,6 +810,11 @@ func (t *tuiApp) startSwarmAgentTurn(input string) {
 			})
 		},
 	}
+
+	// Not persisted: this config also drives workers and the verifier,
+	// whose message slices are throwaway.
+	t.compactor.reset(turnCtx)
+	cfg.OnBeforeRequest = t.compactor.beforeRequest(false)
 
 	result, err := agent.RunSwarm(turnCtx, t.streamFn, windowedMsgs, cfg)
 	flushContent()
@@ -1105,4 +1113,41 @@ func (t *tuiApp) summarizeWithStatus() {
 		return
 	}
 	t.addLine(fmt.Sprintf("[gray::-]  [compacted %d messages][-:-:-]", folded))
+}
+
+// newTUICompactor builds the mid-turn compactor for a TUI session. Its
+// callbacks run on the agent goroutine, so everything that touches the
+// Manager or the view is marshalled onto the UI goroutine — which reads the
+// Manager for the status bar while a turn is running.
+func newTUICompactor(t *tuiApp, deps *sessionDeps) *midTurnCompactor {
+	return &midTurnCompactor{
+		mgr: deps.mgr,
+		complete: chatctx.CompletionFunc(completeViaStream(func() agent.StreamingCompletionFunc {
+			return deps.streamFn
+		})),
+		sync: func(f func()) { t.app.QueueUpdate(f) },
+		onStart: func() {
+			t.app.QueueUpdateDraw(func() {
+				t.addLine("[gray::-]  [compacting older messages…][-:-:-]")
+				t.statusText = "compacting"
+				t.updateStatusBar()
+			})
+		},
+		onDone: func(folded int, rewritten []api.Message) {
+			t.app.QueueUpdateDraw(func() {
+				if folded > 0 {
+					t.addLine(fmt.Sprintf("[gray::-]  [compacted %d messages][-:-:-]", folded))
+					t.liveCtxTokens = t.mgr.Estimator().EstimateMessages(rewritten)
+				} else {
+					t.addLine("[gray::-]  [nothing to compact][-:-:-]")
+				}
+				t.updateStatusBar()
+			})
+		},
+		onError: func(err error) {
+			t.app.QueueUpdateDraw(func() {
+				t.addLine(fmt.Sprintf("[gray::-]  [compact failed: %v][-:-:-]", err))
+			})
+		},
+	}
 }

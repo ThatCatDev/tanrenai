@@ -286,6 +286,9 @@ func runPipeLoop(ctx context.Context, deps *sessionDeps) error {
 	deps.rlmProgress = func(done, total int) {
 		em.Status("rlm sub-call %d/%d", done, total)
 	}
+	if deps.agentMode {
+		deps.compactor = newPipeCompactor(deps, em)
+	}
 
 	for {
 		input, eof := readPipeMessage(scanner)
@@ -397,6 +400,7 @@ func runPipeTurn(ctx context.Context, deps *sessionDeps, em pipeEmitter, input s
 	if !deps.agentMode {
 		return runPipeSimpleTurn(ctx, deps, em, windowedMsgs)
 	}
+	deps.compactor.reset(ctx)
 
 	var result []api.Message
 	var err error
@@ -411,14 +415,34 @@ func runPipeTurn(ctx context.Context, deps *sessionDeps, em pipeEmitter, input s
 		return err
 	}
 
-	// Persist new messages.
-	if len(result) > len(windowedMsgs) {
-		newMsgs := result[len(windowedMsgs):]
-		deps.mgr.AppendMany(newMsgs)
+	// Persist new messages. After a mid-turn fold the Manager was already
+	// rewritten in flight and finishTurn installs the result's tail instead
+	// of appending.
+	if newMsgs := deps.compactor.finishTurn(deps.mgr, windowedMsgs, result); len(newMsgs) > 0 {
 		persistPipeMemory(ctx, deps, newMsgs)
 	}
 
 	return nil
+}
+
+// newPipeCompactor builds the mid-turn compactor for a pipe session,
+// reporting through the emitter's status channel.
+func newPipeCompactor(deps *sessionDeps, em pipeEmitter) *midTurnCompactor {
+	return &midTurnCompactor{
+		mgr: deps.mgr,
+		complete: chatctx.CompletionFunc(completeViaStream(func() agent.StreamingCompletionFunc {
+			return deps.streamFn
+		})),
+		onStart: func() { em.Status("compacting older messages") },
+		onDone: func(folded int, _ []api.Message) {
+			if folded > 0 {
+				em.Status("compacted %d messages", folded)
+			} else {
+				em.Status("nothing to compact")
+			}
+		},
+		onError: func(err error) { em.Status("compact failed: %v", err) },
+	}
 }
 
 // buildPipeAgentConfig wires agent hooks to the supplied emitter.
@@ -484,6 +508,7 @@ func buildPipeAgentConfig(deps *sessionDeps, em pipeEmitter) agent.PlanAgentConf
 				flushContent()
 				em.Iteration(iteration+1, maxIter)
 			},
+			OnBeforeRequest: deps.compactor.beforeRequest(true),
 			OnContentDelta: func(delta string) {
 				pipeGenRate.Record()
 				if jsonMode {
@@ -684,6 +709,9 @@ func buildPipeSwarmConfig(deps *sessionDeps, em pipeEmitter) agent.SwarmConfig {
 			OnIterationStart: func(iteration, maxIter int, messages []api.Message) {
 				flushContent()
 			},
+			// Not persisted: this config also drives workers and the
+			// verifier, whose message slices are throwaway.
+			OnBeforeRequest: deps.compactor.beforeRequest(false),
 			OnContentDelta: func(delta string) {
 				pipeGenRate.Record()
 				if jsonMode {

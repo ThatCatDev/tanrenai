@@ -317,6 +317,11 @@ tanrenai --local run Qwen3-8B-Q4_K_M --agent
 tanrenai --local run Qwen3-8B-Q4_K_M --agent --ctx-size 8192
 ```
 
+When a conversation outgrows the window, the oldest messages are folded into a
+summary. In agent mode this also happens in the middle of a turn: a long run of
+tool calls is compacted as it goes (`[compacting older messages…]`) instead of
+overflowing. The most recent exchange is always kept as it is.
+
 ## Large Contexts (RLM)
 
 `--rlm` lets a session work with far more text than the model's context window

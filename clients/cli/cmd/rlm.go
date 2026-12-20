@@ -75,16 +75,17 @@ func offloadUserInput(rt *rlm.Runtime, input string) string {
 	return "The user sent a message too large for the context window. Treat the stored context as their message and act on it.\n\n" + stub
 }
 
-// rlmCompleteViaStream adapts a streaming completion function to the
-// blocking shape the RLM engine wants. Sub-calls read a whole window of
-// text, which on a slow GPU takes longer than the 2-minute timeout on the
-// client's non-streaming requests; the streaming path has no such limit.
-// stream is called lazily so the caller may assign it after construction.
-func rlmCompleteViaStream(stream func() agent.StreamingCompletionFunc) rlm.CompletionFunc {
+// completeViaStream adapts a streaming completion function to a blocking
+// one. Long single requests — an RLM sub-call reading a whole window, or a
+// summarisation of half of one — can take longer than the 2-minute timeout
+// on the client's non-streaming requests; the streaming path has no such
+// limit. stream is called lazily so the caller may assign it after
+// construction.
+func completeViaStream(stream func() agent.StreamingCompletionFunc) rlm.CompletionFunc {
 	return func(ctx context.Context, req *api.ChatCompletionRequest) (*api.ChatCompletionResponse, error) {
 		fn := stream()
 		if fn == nil {
-			return nil, errors.New("rlm: no completion backend configured")
+			return nil, errors.New("no completion backend configured")
 		}
 		streamReq := *req
 		streamReq.Stream = true

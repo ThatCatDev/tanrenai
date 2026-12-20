@@ -343,7 +343,19 @@ func (m *Manager) CompactInFlight(ctx context.Context, msgs []api.Message, compl
 		cutoff++
 	}
 	if cutoff >= len(history) {
-		return msgs, "", 0, nil
+		// Nothing recent fits the target — the pinned block (system
+		// prompt, context files) already uses most of it, or the newest
+		// message is itself large. Giving up here would mean the turn can
+		// never be compacted and just grows until the model rejects it.
+		// Keep the latest exchange instead — the last message together
+		// with the tool call it answers — and fold everything before it.
+		cutoff = len(history) - 1
+		for cutoff > 0 && history[cutoff].Role == "tool" {
+			cutoff--
+		}
+		if cutoff <= 0 {
+			return msgs, "", 0, nil
+		}
 	}
 
 	toSummarize := history[:cutoff]
@@ -422,7 +434,14 @@ func (m *Manager) CompactInFlight(ctx context.Context, msgs []api.Message, compl
 // Manager.Messages() call rebuilds an accurate window from the post-fold
 // state. The messages that were in before but did not survive into
 // rewritten are handed to the archiver.
-func (m *Manager) AbsorbMidTurnCompaction(before, rewritten []api.Message, newSummary string) {
+//
+// It returns the slice the agent loop should continue with. That is
+// rewritten, except that when this fold archived messages and an archive
+// note is set, the note is added to the pinned block — the in-flight
+// system message was built before the turn, when nothing had been archived
+// yet, and without the note the model has no hint for the rest of the turn
+// that the folded messages are still reachable.
+func (m *Manager) AbsorbMidTurnCompaction(before, rewritten []api.Message, newSummary string) []api.Message {
 	m.summary = newSummary
 	historyStart := 0
 	for historyStart < len(rewritten) && rewritten[historyStart].Role == "system" {
@@ -443,6 +462,33 @@ func (m *Manager) AbsorbMidTurnCompaction(before, rewritten []api.Message, newSu
 	newHistory := make([]api.Message, len(tail))
 	copy(newHistory, tail)
 	m.history = newHistory
+
+	return m.withArchiveNote(rewritten)
+}
+
+// withArchiveNote returns msgs with the archive note present in the leading
+// system message, inserting it ahead of the summary section if it is
+// missing. msgs is not modified.
+func (m *Manager) withArchiveNote(msgs []api.Message) []api.Message {
+	if m.archived == 0 || m.archiveNote == "" || len(msgs) == 0 || msgs[0].Role != "system" {
+		return msgs
+	}
+	content := msgs[0].Content
+	if strings.Contains(content, m.archiveNote) {
+		return msgs
+	}
+	// Ahead of the summary marker, so the next fold treats the note as
+	// part of the pinned base rather than as summary text to rewrite.
+	if idx := strings.Index(content, summarySectionMarker); idx >= 0 {
+		content = strings.TrimRight(content[:idx], "\n") + "\n\n" + m.archiveNote + "\n\n" + content[idx:]
+	} else {
+		content += "\n\n" + m.archiveNote
+	}
+	out := make([]api.Message, len(msgs))
+	copy(out, msgs)
+	out[0].Content = strings.TrimLeft(content, "\n")
+
+	return out
 }
 
 // splitPinnedAndSummary parses the leading-system block produced by

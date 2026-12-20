@@ -143,7 +143,8 @@ type tuiApp struct {
 	enableThinking    bool
 	agentMode         bool
 	swarmMode         bool
-	rlm               *rlm.Runtime // non-nil when --rlm is on
+	rlm               *rlm.Runtime      // non-nil when --rlm is on
+	compactor         *midTurnCompactor // folds old messages mid-turn; nil outside agent mode
 	completeFn        agent.CompletionFunc
 	streamFn          agent.StreamingCompletionFunc
 }
