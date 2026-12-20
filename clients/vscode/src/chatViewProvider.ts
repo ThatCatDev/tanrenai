@@ -28,6 +28,7 @@ export interface ChatViewListener {
   onAttachRequest(): void;
   onLogin(): void;
   onLogout(): void;
+  onUseOwnServer(): void;
   onReconnect(): void;
   onStopGpu(): void;
   onDestroyGpu(): void;
@@ -102,6 +103,9 @@ export class ChatViewProvider implements vscode.WebviewViewProvider {
           break;
         case 'login':
           this.listener?.onLogin();
+          break;
+        case 'use_own_server':
+          this.listener?.onUseOwnServer();
           break;
         case 'logout':
           this.listener?.onLogout();

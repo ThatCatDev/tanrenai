@@ -12,7 +12,9 @@ export type ConnectionState =
   | { status: 'idle' }
   | { status: 'no_credentials' }
   | { status: 'connecting'; progress: ProgressLine[] }
-  | { status: 'connected'; model: string; toolCount: number }
+  /** `ownServer` is the URL when the backend is the user's own server
+   *  (no account) rather than the hosted service. */
+  | { status: 'connected'; model: string; toolCount: number; ownServer?: string }
   | { status: 'error'; message: string };
 
 export type WebviewInbound =
@@ -31,6 +33,8 @@ export type WebviewInbound =
   | { type: 'set_mode'; mode: Mode }
   | { type: 'approval_decision'; id: string; action: 'allow' | 'deny' | 'always' }
   | { type: 'login' }
+  /** Connect to a self-hosted server by URL, without signing in. */
+  | { type: 'use_own_server' }
   | { type: 'logout' }
   | { type: 'reconnect' }
   | { type: 'stop_gpu' }

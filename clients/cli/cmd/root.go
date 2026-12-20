@@ -3,7 +3,9 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
+	"strings"
 
 	"github.com/spf13/cobra"
 )
@@ -50,6 +52,13 @@ var rootCmd = &cobra.Command{
 			serverURL = creds.ServerURL
 			serverURLExplicit = false
 		}
+		if flagSet && !sameBackend(serverURL, creds.ServerURL) {
+			// --server-url names a different machine from the one the
+			// stored login belongs to (a self-hosted `tanrenai serve`,
+			// say). The login token is a credential for the platform that
+			// issued it; it is not sent anywhere else.
+			return
+		}
 		refreshed, rerr := maybeRefreshCredentials(creds)
 		if rerr != nil {
 			if errors.Is(rerr, errSessionExpired) {
@@ -64,6 +73,23 @@ var rootCmd = &cobra.Command{
 			authToken = creds.AccessToken
 		}
 	},
+}
+
+// sameBackend reports whether target is the backend a stored login was
+// issued by, comparing scheme-less host and port. A login that recorded no
+// URL is treated as matching, which keeps credentials files written before
+// server_url existed working.
+func sameBackend(target, loginURL string) bool {
+	if loginURL == "" {
+		return true
+	}
+	t, err1 := url.Parse(target)
+	l, err2 := url.Parse(loginURL)
+	if err1 != nil || err2 != nil || t.Host == "" || l.Host == "" {
+		return strings.TrimRight(target, "/") == strings.TrimRight(loginURL, "/")
+	}
+
+	return strings.EqualFold(t.Host, l.Host)
 }
 
 func Execute() error {

@@ -36,7 +36,8 @@ import * as platform from './platform';
 import { readSettings } from './settings';
 import { dispatchTool, interceptedToolNames } from './tools/registry';
 import { ApproveEditOpts } from './tools/types';
-import { showModelPicker } from './ui/modelPicker';
+import { showModelPicker, showServerModelPicker } from './ui/modelPicker';
+import { isHostedUrl, listServerModels, normalizeServerUrl, ownServerUrl } from './backend';
 
 type Mode = 'chat' | 'agent' | 'swarm';
 
@@ -78,6 +79,9 @@ export class Controller implements ChatViewListener {
   private currentAssistantId?: string;
   private currentReasoningId?: string;
   private turnRunning = false;
+  /** True while this class writes tanrenai.* settings itself, so the
+   *  settings watcher does not also offer to reconnect. */
+  private applyingSettings = false;
   // Reentry guard so rapid Reconnect clicks don't spawn duplicates.
   private connecting = false;
   // Set true during disconnect() so the subprocess exit handler knows the
@@ -135,8 +139,12 @@ export class Controller implements ChatViewListener {
     this.progressLines = [];
     this.view.setState({ status: 'connecting', progress: [] });
 
-    const creds = await loadCredentials();
-    if (!creds || !creds.access_token) {
+    // A server of the user's own is reached by URL alone: no sign-in, and
+    // the stored login (if any) is not involved.
+    const settings = readSettings();
+    const ownServer = ownServerUrl(settings.serverUrlOverride);
+    const creds = ownServer ? null : await loadCredentials();
+    if (!ownServer && (!creds || !creds.access_token)) {
       this.view.setState({ status: 'no_credentials' });
 
       return;
@@ -144,7 +152,6 @@ export class Controller implements ChatViewListener {
 
     await this.maybeShowFirstRunModelPicker();
 
-    const settings = readSettings();
     this.mode = settings.mode;
     this.view.send({ type: 'mode', mode: this.mode });
     this.appendProgress({ message: `Loading model ${settings.model}…`, level: 'info' });
@@ -152,17 +159,21 @@ export class Controller implements ChatViewListener {
     // serves /cli-login but not /api/*), fall back to the API host. This
     // self-heals credentials written by older versions of the extension
     // that didn't distinguish the two.
-    let serverUrl = settings.serverUrlOverride || creds.server_url;
+    let serverUrl = ownServer ?? (settings.serverUrlOverride || creds?.server_url || '');
     if (!settings.serverUrlOverride && isLikelyWebFrontend(serverUrl)) {
       this.log(`server_url ${serverUrl} looks like the web frontend — using ${TANRENAI_API_URL} instead`);
       serverUrl = TANRENAI_API_URL;
     }
 
     const cliPath = resolveCliPath(this.context.extensionUri.fsPath, settings.cliPathOverride);
-    this.log(`spawning ${cliPath} agent-rpc`);
+    this.log(`spawning ${cliPath} agent-rpc${ownServer ? ` --server-url ${ownServer}` : ''}`);
 
     const rpc = new RPCClient({
       cliPath,
+      // The flag, not just the environment variable: the CLI lets a stored
+      // login's URL outrank TANRENAI_SERVER_URL, and only an explicit
+      // --server-url selects a backend without a login.
+      args: ownServer ? ['--server-url', ownServer] : undefined,
       env: {
         ...process.env,
         TANRENAI_SERVER_URL: serverUrl,
@@ -189,7 +200,7 @@ export class Controller implements ChatViewListener {
       }
       const tail = rpc.recentStderr();
       let detail: string;
-      if (looksLikeAuthError(lastFatalError) || looksLikeAuthError(tail)) {
+      if (!ownServer && (looksLikeAuthError(lastFatalError) || looksLikeAuthError(tail))) {
         detail = SESSION_EXPIRED_MESSAGE;
         this.promptSignIn();
       } else if (lastFatalError) {
@@ -270,7 +281,8 @@ export class Controller implements ChatViewListener {
         // Hosted deployments serve their own configured model (GPU_MODEL).
         // Send empty so the platform supplies it; the real model name comes
         // back in `ready.model`. Clients no longer choose the model.
-        model: '',
+        // The user's own server has no such default, so name the model.
+        model: ownServer ? settings.model : '',
         agentMode: this.mode !== 'chat',
         swarmMode: this.mode === 'swarm',
         interceptedTools: INTERCEPTED_TOOLS,
@@ -281,6 +293,7 @@ export class Controller implements ChatViewListener {
         status: 'connected',
         model: ready.model,
         toolCount: ready.tools.length,
+        ...(ownServer ? { ownServer } : {}),
       });
       this.log(`ready: model=${ready.model}, tools=${ready.tools.length}`);
     } catch (err) {
@@ -554,6 +567,10 @@ export class Controller implements ChatViewListener {
 
   onLogout(): void {
     void this.logout();
+  }
+
+  onUseOwnServer(): void {
+    void this.useOwnServer();
   }
 
   onReconnect(): void {
@@ -928,6 +945,95 @@ export class Controller implements ChatViewListener {
     return TANRENAI_API_URL;
   }
 
+  /**
+   * Point the extension at a server of the user's own — no account needed.
+   * Asks for the URL, checks the server answers, lets the user pick one of
+   * its models, saves both and connects. An empty URL goes back to the
+   * hosted service.
+   */
+  async useOwnServer(): Promise<void> {
+    const settings = readSettings();
+    const current = ownServerUrl(settings.serverUrlOverride) ?? '';
+    const input = await vscode.window.showInputBox({
+      title: 'Tanrenai — use my own server',
+      prompt:
+        'URL of a machine running `tanrenai serve`. No sign-in needed. ' +
+        'Leave empty to go back to the hosted Tanrenai service.',
+      placeHolder: 'http://192.168.1.50:8080',
+      value: current,
+      ignoreFocusOut: true,
+      validateInput: (value) => {
+        if (!value.trim()) {
+          return undefined;
+        }
+        const n = normalizeServerUrl(value);
+        if ('error' in n) {
+          return n.error;
+        }
+
+        return isHostedUrl(n.url)
+          ? 'That is the hosted Tanrenai service — leave this empty and use Sign in instead.'
+          : undefined;
+      },
+    });
+    if (input === undefined) {
+      return; // cancelled
+    }
+    const cfg = vscode.workspace.getConfiguration('tanrenai');
+
+    if (!input.trim()) {
+      this.applyingSettings = true;
+      try {
+        await cfg.update('serverUrl', undefined, vscode.ConfigurationTarget.Global);
+      } finally {
+        this.applyingSettings = false;
+      }
+      await this.connect();
+
+      return;
+    }
+
+    const normalized = normalizeServerUrl(input);
+    if ('error' in normalized) {
+      return; // unreachable: validateInput rejects these
+    }
+    const url = normalized.url;
+
+    let models: string[] = [];
+    try {
+      models = await listServerModels(url);
+    } catch (err) {
+      const choice = await vscode.window.showWarningMessage(
+        `Tanrenai: could not reach ${url} (${(err as Error).message}).`,
+        { modal: true, detail: 'Check that `tanrenai serve` is running there and the port is open.' },
+        'Use it anyway',
+      );
+      if (choice !== 'Use it anyway') {
+        return;
+      }
+    }
+
+    let model = settings.model;
+    if (models.length > 0 && !models.includes(model)) {
+      const picked = await showServerModelPicker(models, model, url);
+      if (!picked) {
+        return;
+      }
+      model = picked;
+    }
+
+    this.applyingSettings = true;
+    try {
+      await cfg.update('serverUrl', url, vscode.ConfigurationTarget.Global);
+      if (model !== settings.model) {
+        await cfg.update('model', model, vscode.ConfigurationTarget.Global);
+      }
+    } finally {
+      this.applyingSettings = false;
+    }
+    await this.connect();
+  }
+
   async logout(): Promise<void> {
     await this.disconnect();
     // Preserve server_url across logout so a subsequent sign-in knows
@@ -956,7 +1062,16 @@ export class Controller implements ChatViewListener {
    */
   async pickModel(): Promise<void> {
     const settings = readSettings();
-    const choice = await showModelPicker(settings.model);
+    const ownServer = ownServerUrl(settings.serverUrlOverride);
+    let choice: string | undefined;
+    if (ownServer) {
+      // The curated list describes the hosted service; ask the user's
+      // server what it actually has.
+      const models = await listServerModels(ownServer).catch(() => [] as string[]);
+      choice = await showServerModelPicker(models, settings.model, ownServer);
+    } else {
+      choice = await showModelPicker(settings.model);
+    }
     if (!choice) {
       return;
     }
@@ -997,8 +1112,8 @@ export class Controller implements ChatViewListener {
         this.view.send({ type: 'mode', mode: this.mode });
       }
       const changed = reconnectKeys.find((k) => event.affectsConfiguration(k));
-      if (!changed) {
-        return;
+      if (!changed || this.applyingSettings) {
+        return; // applyingSettings: we changed them ourselves and reconnect next
       }
       if (!this.rpc) {
         return;
@@ -1455,13 +1570,7 @@ function truncate(s: string, n: number): string {
  * The real backend is wherever the user runs `tanrenai-server`.
  */
 function isLikelyWebFrontend(url: string): boolean {
-  try {
-    const host = new URL(url).host.toLowerCase();
-
-    return host === 'tanrenai.com' || host.endsWith('.tanrenai.com');
-  } catch {
-    return false;
-  }
+  return isHostedUrl(url);
 }
 
 /**

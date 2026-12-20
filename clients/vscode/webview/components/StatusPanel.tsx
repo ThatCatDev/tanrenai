@@ -20,6 +20,9 @@ export function StatusPanel({ connection }: { connection: ConnectionState }) {
           <div class="label">Not signed in</div>
           <div class="status-actions">
             <button onClick={() => send({ type: 'login' })}>Sign in</button>
+            <button class="secondary" onClick={() => send({ type: 'use_own_server' })}>
+              Use my own server
+            </button>
           </div>
         </div>
       );
@@ -30,6 +33,9 @@ export function StatusPanel({ connection }: { connection: ConnectionState }) {
           <div class="label">{connection.message}</div>
           <div class="status-actions">
             <button class="secondary" onClick={() => send({ type: 'reconnect' })}>Retry</button>
+            <button class="secondary" onClick={() => send({ type: 'use_own_server' })}>
+              Change server
+            </button>
           </div>
         </div>
       );
