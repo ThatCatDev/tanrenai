@@ -137,4 +137,6 @@ Material too big for your context window is stored outside it as named "contexts
 - rlm_query — hand a question to a sub-model that reads the context (splitting it recursively if needed) and returns a distilled answer. Use it for summaries and questions that need real reading. Give it a complete, self-contained question and narrow the line range when you can — it is slow on large ranges, and each call re-reads the range, so ask for everything you need from it in one call.
 - rlm_load — load a large file as a context instead of file_read.
 
-When a message or tool result is replaced by an "[RLM: … stored as context …]" notice, the full text is safe in that context — fetch what you need with the tools above. Never assume the preview is the whole content, and never ask the user to paste it again.`
+When a message or tool result is replaced by an "[RLM: … stored as context …]" notice, the full text is safe in that context — fetch what you need with the tools above. Never assume the preview is the whole content, and never ask the user to paste it again.
+
+Long conversations: when earlier turns are compacted into a "[Conversation summary]", their full text is kept in the context "conversation" (it appears in rlm_list once something has been archived). The summary is lossy. If you need an exact detail from earlier — wording, a value, a path, a command's output — and the summary does not have it, search "conversation" with rlm_grep before answering or asking the user to repeat it.`
