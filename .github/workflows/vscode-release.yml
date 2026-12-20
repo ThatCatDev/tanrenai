@@ -11,6 +11,7 @@ on:
 
 permissions:
   contents: write   # push the version-bump commit + tag
+  id-token: write   # Marketplace Trusted Publishing (vsce publish --oidc)
   issues: write
   pull-requests: write
 
@@ -49,5 +50,7 @@ jobs:
             semantic-release-monorepo
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VSCE_PAT: ${{ secrets.VSCE_PAT }}
+          # No VSCE_PAT: the Marketplace is published to with Trusted
+          # Publishing (see scripts/publish-targets.sh). The publisher needs
+          # a policy for this repository and this workflow's file name.
           OVSX_PAT: ${{ secrets.OVSX_PAT }}

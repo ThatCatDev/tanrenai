@@ -11,7 +11,12 @@
 # prepare step handles that.
 #
 # Env:
-#   VSCE_PAT      required to publish (Marketplace token)
+#   VSCE_PAT      optional — a Marketplace token, for publishing by hand.
+#                 Unset (the CI case), vsce uses Trusted Publishing: it asks
+#                 GitHub Actions for an OIDC token and exchanges it with the
+#                 Marketplace, so no long-lived secret is stored. That needs a
+#                 Trusted Publishing policy on the publisher naming this repo
+#                 and workflow file, and `id-token: write` on the job.
 #   OVSX_PAT      optional — Open VSX is skipped if unset
 #   PACKAGE_ONLY  set to "1" to build per-target .vsix files into dist/ without
 #                 publishing (no tokens needed) — used by `make vscode-package-targets`
@@ -57,7 +62,13 @@ for spec in $TARGETS; do
   fi
 
   echo "→ vsce publish --target $target"
-  npx vsce publish --target "$target" --no-dependencies -p "$VSCE_PAT"
+  if [ -n "${VSCE_PAT:-}" ]; then
+    npx vsce publish --target "$target" --no-dependencies -p "$VSCE_PAT"
+  else
+    # Each call requests its own OIDC token (one exchange per token) and
+    # the Marketplace session it gets back lasts 15 minutes.
+    npx vsce publish --target "$target" --no-dependencies --oidc
+  fi
 
   if [ -n "${OVSX_PAT:-}" ]; then
     echo "→ ovsx publish --target $target"
