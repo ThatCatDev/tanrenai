@@ -152,7 +152,7 @@ func TestRLMCompleteViaStream(t *testing.T) {
 
 		return ch, nil
 	}
-	complete := rlmCompleteViaStream(func() agent.StreamingCompletionFunc { return stream })
+	complete := completeViaStream(func() agent.StreamingCompletionFunc { return stream })
 	req := &api.ChatCompletionRequest{}
 	resp, err := complete(context.Background(), req)
 	if err != nil {
@@ -171,7 +171,7 @@ func TestRLMCompleteViaStream(t *testing.T) {
 
 func TestRLMCompleteViaStreamErrors(t *testing.T) {
 	ctx := context.Background()
-	if _, err := rlmCompleteViaStream(func() agent.StreamingCompletionFunc { return nil })(ctx, &api.ChatCompletionRequest{}); err == nil {
+	if _, err := completeViaStream(func() agent.StreamingCompletionFunc { return nil })(ctx, &api.ChatCompletionRequest{}); err == nil {
 		t.Error("want an error when no backend is configured")
 	}
 
@@ -179,7 +179,7 @@ func TestRLMCompleteViaStreamErrors(t *testing.T) {
 	startFails := func(context.Context, *api.ChatCompletionRequest) (<-chan apiclient.StreamEvent, error) {
 		return nil, boom
 	}
-	if _, err := rlmCompleteViaStream(func() agent.StreamingCompletionFunc { return startFails })(ctx, &api.ChatCompletionRequest{}); !errors.Is(err, boom) {
+	if _, err := completeViaStream(func() agent.StreamingCompletionFunc { return startFails })(ctx, &api.ChatCompletionRequest{}); !errors.Is(err, boom) {
 		t.Errorf("err = %v", err)
 	}
 
@@ -192,7 +192,7 @@ func TestRLMCompleteViaStreamErrors(t *testing.T) {
 
 		return ch, nil
 	}
-	if _, err := rlmCompleteViaStream(func() agent.StreamingCompletionFunc { return midStream })(ctx, &api.ChatCompletionRequest{}); !errors.Is(err, boom) {
+	if _, err := completeViaStream(func() agent.StreamingCompletionFunc { return midStream })(ctx, &api.ChatCompletionRequest{}); !errors.Is(err, boom) {
 		t.Errorf("a mid-stream error must fail the sub-call rather than return a partial answer, got %v", err)
 	}
 }

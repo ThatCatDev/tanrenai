@@ -151,7 +151,9 @@ func TestAbsorbMidTurnCompactionArchivesFoldedMessages(t *testing.T) {
 		t.Fatal("CompactInFlight itself must stay pure — swarm workers use it on throwaway contexts")
 	}
 
-	m.AbsorbMidTurnCompaction(before, rewritten, summary)
+	if out := m.AbsorbMidTurnCompaction(before, rewritten, summary); len(out) != len(rewritten) || out[0].Content != rewritten[0].Content {
+		t.Error("with no archive note set, the slice must come back unchanged")
+	}
 
 	kept := m.History()
 	if len(archived) == 0 || len(archived)+len(kept) != 10 {
@@ -278,5 +280,151 @@ func TestSummarizeUsesTheSameBudgetAsMessages(t *testing.T) {
 	}
 	if visible != len(m.History()) {
 		t.Errorf("history holds %d messages but only %d are shown", len(m.History()), visible)
+	}
+}
+
+// TestCompactInFlightWithALargePinnedPrompt: when the pinned block alone
+// is over the fold target, CompactInFlight used to conclude that nothing
+// could be kept and return without folding — so a turn could never be
+// compacted. It must fold everything except the latest exchange.
+func TestCompactInFlightWithALargePinnedPrompt(t *testing.T) {
+	m := NewManager(Config{CtxSize: 4000, ResponseBudget: 300, ToolsBudget: 200}, NewTokenEstimator())
+	pinned := filler("system", "pinned", 1800) // more than 35% of the 3500-token budget
+	msgs := []api.Message{pinned, filler("user", "ask", 20)}
+	for i := 0; i < 6; i++ {
+		msgs = append(msgs,
+			api.Message{Role: "assistant", ToolCalls: []api.ToolCall{{ID: fmt.Sprintf("c%d", i), Function: api.ToolCallFunction{Name: "t", Arguments: "{}"}}}},
+			api.Message{Role: "tool", ToolCallID: fmt.Sprintf("c%d", i), Content: fmt.Sprintf("out%d ", i) + strings.Repeat("data ", 200)},
+		)
+	}
+	if !m.NeedsMidTurnCompact(msgs) {
+		t.Fatal("test setup: should be over the high-water mark")
+	}
+
+	rewritten, summary, folded, err := m.CompactInFlight(context.Background(), msgs, summaryReply("gist"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if folded == 0 || summary != "gist" {
+		t.Fatalf("nothing was folded (folded=%d) — the turn would grow without bound", folded)
+	}
+	if m.NeedsMidTurnCompact(rewritten) {
+		t.Error("still over the high-water mark after folding")
+	}
+	// The latest exchange survives intact: the last tool result and the
+	// assistant message whose call it answers.
+	n := len(rewritten)
+	if n != 3 || rewritten[0].Role != "system" ||
+		rewritten[1].Role != "assistant" || len(rewritten[1].ToolCalls) != 1 || rewritten[1].ToolCalls[0].ID != "c5" ||
+		rewritten[2].Role != "tool" || rewritten[2].ToolCallID != "c5" {
+		t.Errorf("want [system, last tool call, its result], got %d messages: %v", n, roles(rewritten))
+	}
+	if !strings.Contains(rewritten[0].Content, "pinned") || !strings.Contains(rewritten[0].Content, "[Conversation summary] gist") {
+		t.Error("the pinned prompt and the new summary must both be in the system block")
+	}
+}
+
+// TestCompactInFlightNeverSplitsParallelToolResults: an assistant message
+// with several tool calls and all of its results stay together.
+func TestCompactInFlightNeverSplitsParallelToolResults(t *testing.T) {
+	m := NewManager(Config{CtxSize: 4000, ResponseBudget: 300, ToolsBudget: 200}, NewTokenEstimator())
+	msgs := []api.Message{filler("system", "pinned", 1800), filler("user", "ask", 600)}
+	msgs = append(msgs, api.Message{Role: "assistant", ToolCalls: []api.ToolCall{{ID: "a"}, {ID: "b"}, {ID: "c"}}})
+	for _, id := range []string{"a", "b", "c"} {
+		msgs = append(msgs, api.Message{Role: "tool", ToolCallID: id, Content: id + " " + strings.Repeat("data ", 150)})
+	}
+	rewritten, _, folded, err := m.CompactInFlight(context.Background(), msgs, summaryReply("gist"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if folded != 1 {
+		t.Fatalf("folded = %d, want only the user message", folded)
+	}
+	if got := strings.Join(roles(rewritten), ","); got != "system,assistant,tool,tool,tool" {
+		t.Errorf("roles = %s", got)
+	}
+}
+
+// TestCompactInFlightSingleExchangeIsLeftAlone: with only one exchange in
+// flight there is nothing older to fold.
+func TestCompactInFlightSingleExchangeIsLeftAlone(t *testing.T) {
+	m := NewManager(Config{CtxSize: 4000, ResponseBudget: 300, ToolsBudget: 200}, NewTokenEstimator())
+	msgs := []api.Message{
+		filler("system", "pinned", 1800),
+		{Role: "assistant", ToolCalls: []api.ToolCall{{ID: "a"}}},
+		{Role: "tool", ToolCallID: "a", Content: strings.Repeat("data ", 1500)},
+	}
+	rewritten, _, folded, err := m.CompactInFlight(context.Background(), msgs, summaryReply("gist"))
+	if err != nil || folded != 0 || len(rewritten) != len(msgs) {
+		t.Errorf("want a no-op, got folded=%d len=%d err=%v", folded, len(rewritten), err)
+	}
+}
+
+func roles(msgs []api.Message) []string {
+	out := make([]string, len(msgs))
+	for i, m := range msgs {
+		out[i] = m.Role
+	}
+
+	return out
+}
+
+// TestAbsorbAddsTheArchiveNoteMidTurn: the first archive of a session can
+// happen in the middle of a turn. The in-flight system message predates it,
+// so the note has to be added there or the model spends the rest of the
+// turn unaware that the folded messages can be looked up.
+func TestAbsorbAddsTheArchiveNoteMidTurn(t *testing.T) {
+	m := NewManager(Config{CtxSize: 1000, ResponseBudget: 100}, NewTokenEstimator())
+	m.SetArchiver(func([]api.Message) {})
+	m.SetArchiveNote("[archived] look in the archive")
+
+	fold := func(before []api.Message) []api.Message {
+		t.Helper()
+		rewritten, summary, folded, err := m.CompactInFlight(context.Background(), before, summaryReply("gist"))
+		if err != nil || folded == 0 {
+			t.Fatalf("test setup: expected a fold (folded=%d err=%v)", folded, err)
+		}
+		if strings.Contains(rewritten[0].Content, "[archived]") != strings.Contains(before[0].Content, "[archived]") {
+			t.Fatal("CompactInFlight must not add or drop the note itself")
+		}
+
+		return m.AbsorbMidTurnCompaction(before, rewritten, summary)
+	}
+
+	before := []api.Message{{Role: "system", Content: "pinned prompt"}}
+	for i := 0; i < 10; i++ {
+		before = append(before, filler("user", fmt.Sprintf("m%02d", i), 100))
+	}
+	out := fold(before)
+	sys := out[0].Content
+	if !strings.HasPrefix(sys, "pinned prompt\n\n[archived] look in the archive\n\n[Conversation summary] gist") {
+		t.Fatalf("note should sit between the pinned prompt and the summary:\n%q", sys)
+	}
+
+	// A second fold later in the same turn: the note survives, once, and
+	// is not swallowed into the text handed to the summariser.
+	for i := 10; i < 20; i++ {
+		out = append(out, filler("user", fmt.Sprintf("m%02d", i), 100))
+	}
+	var summariserSaw string
+	rewritten, summary, folded, err := m.CompactInFlight(context.Background(), out, func(_ context.Context, req *api.ChatCompletionRequest) (*api.ChatCompletionResponse, error) {
+		for _, msg := range req.Messages {
+			summariserSaw += msg.Content
+		}
+
+		return summaryReply("gist two")(context.Background(), req)
+	})
+	if err != nil || folded == 0 {
+		t.Fatalf("second fold failed: folded=%d err=%v", folded, err)
+	}
+	if strings.Contains(summariserSaw, "[archived]") {
+		t.Error("the note leaked into the previous-summary text given to the summariser")
+	}
+	out = m.AbsorbMidTurnCompaction(out, rewritten, summary)
+	if n := strings.Count(out[0].Content, "[archived] look in the archive"); n != 1 {
+		t.Errorf("note appears %d times after a second fold, want 1:\n%q", n, out[0].Content)
+	}
+	if !strings.Contains(out[0].Content, "[Conversation summary] gist two") {
+		t.Error("the new summary should have replaced the old one")
 	}
 }

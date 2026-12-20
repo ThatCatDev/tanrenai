@@ -863,6 +863,9 @@ type sessionDeps struct {
 	// rlmProgress, when set by a frontend, is told about each finished
 	// rlm_query sub-call so a long recursive read isn't silent.
 	rlmProgress func(done, total int)
+	// compactor folds old messages mid-turn in pipe mode (the TUI keeps
+	// its own on tuiApp). Nil outside agent sessions.
+	compactor *midTurnCompactor
 }
 
 // setupSession initialises the backend client, model, context manager,
@@ -966,7 +969,7 @@ func setupSession(ctx context.Context, p runParams, log *startupLog) (*sessionDe
 	if p.rlmMode && p.agentMode {
 		toolsBudget += rlmToolsBudget
 		deps.rlm = rlm.New(rlm.Config{
-			Complete: rlmCompleteViaStream(func() agent.StreamingCompletionFunc { return deps.streamFn }),
+			Complete: completeViaStream(func() agent.StreamingCompletionFunc { return deps.streamFn }),
 			Estimator: estimator,
 			CtxSize:   ctxSize,
 			Parallel:  p.rlmParallel,
@@ -1155,6 +1158,9 @@ func assignToTUI(t *tuiApp, deps *sessionDeps) {
 	t.agentMode = deps.agentMode
 	t.swarmMode = deps.swarmMode
 	t.rlm = deps.rlm
+	if deps.agentMode {
+		t.compactor = newTUICompactor(t, deps)
+	}
 	if deps.rlm != nil {
 		// A recursive read can take minutes; show it moving.
 		deps.rlmProgress = func(done, total int) {
