@@ -1103,7 +1103,13 @@ func runRPCTurn(ctx context.Context, deps *sessionDeps, srv *rpcServer, input st
 	if len(images) > 0 {
 		deps.mgr.Append(api.NewMultimodalMessage("user", input, images))
 	} else {
-		deps.mgr.Append(api.Message{Role: "user", Content: offloadUserInput(deps.rlm, input)})
+		// Only move a large message out of the prompt when this turn has
+		// tools: a chat-mode turn (per-turn override) could not read it back.
+		rt := deps.rlm
+		if !deps.agentMode {
+			rt = nil
+		}
+		deps.mgr.Append(api.Message{Role: "user", Content: offloadUserInput(rt, input)})
 	}
 
 	if deps.scrollsEnabled {

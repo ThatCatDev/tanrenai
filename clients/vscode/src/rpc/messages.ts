@@ -12,6 +12,8 @@ export interface InitMsg {
   model: string;
   agentMode: boolean;
   swarmMode: boolean;
+  /** Large contexts (RLM), the CLI's --rlm. Omitted when off. */
+  rlmMode?: boolean;
   enableMemory: boolean;
   enableScrolls: boolean;
   interceptedTools: string[];

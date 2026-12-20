@@ -44,6 +44,31 @@ async function openMenu() {
   await flush();
 }
 
+describe('large contexts (RLM) toggle', () => {
+  const item = () =>
+    [...document.querySelectorAll('[role="menuitem"]')].find((b) => /large contexts/i.test(b.textContent ?? ''));
+
+  it.each([
+    [true, 'Large contexts (RLM): On'],
+    [false, 'Large contexts (RLM): Off'],
+    [undefined, 'Large contexts (RLM): Off'],
+  ])('connected with rlm=%s shows "%s" and asks the host to toggle', async (rlm, label) => {
+    post({ type: 'state', state: { status: 'connected', model: 'm', toolCount: 3, ...(rlm === undefined ? {} : { rlm }) } });
+    await flush();
+    await openMenu();
+    expect(item()!.textContent!.trim()).toBe(label);
+    item()!.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(sent).toContainEqual({ type: 'toggle_rlm' });
+  });
+
+  it('is not offered while there is no session to apply it to', async () => {
+    post({ type: 'state', state: { status: 'no_credentials' } });
+    await flush();
+    await openMenu();
+    expect(item()).toBeUndefined();
+  });
+});
+
 describe('use my own server', () => {
   it('is offered next to Sign in when there is no login', async () => {
     post({ type: 'state', state: { status: 'no_credentials' } });

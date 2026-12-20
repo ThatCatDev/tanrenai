@@ -7,6 +7,8 @@ export interface ResolvedSettings {
   model: string;
   mode: Mode;
   cliPathOverride: string;
+  /** Large contexts (RLM) — the CLI's --rlm. */
+  rlm: boolean;
 }
 
 export function readSettings(): ResolvedSettings {
@@ -29,6 +31,7 @@ export function readSettings(): ResolvedSettings {
     model: cfg.get<string>('model', 'Qwen3.6-35B-A3B-UD-Q4_K_M'),
     mode,
     cliPathOverride: cfg.get<string>('cliPath', '').trim(),
+    rlm: cfg.get<boolean>('rlm', false),
   };
 }
 

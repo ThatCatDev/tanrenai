@@ -25,6 +25,7 @@ Only the editor-aware tools are intercepted — `file_read` reads from `vscode.w
 | `tanrenai.serverUrl` | `""` (hosted service) | Backend URL. Set it to your own server (see below) to use the extension without an account. |
 | `tanrenai.model` | `Qwen3.6-35B-A3B-UD-Q4_K_M` | Default model loaded at session start. |
 | `tanrenai.agentMode` | `true` | Enable tool calling. |
+| `tanrenai.rlm` | `false` | Large contexts (RLM), same as the CLI's `--rlm`. See below. |
 | `tanrenai.cliPath` | `""` (auto-resolve) | Override the CLI binary. Empty = use the bundled binary, then fall back to `tanrenai` on PATH. |
 
 Changing any of the above prompts a reconnect (settings only take effect on the next handshake).
@@ -34,7 +35,14 @@ Changing any of the above prompts a reconnect (settings only take effect on the 
 - `Tanrenai: Login` — browser-based OAuth, writes credentials to the same `credentials.json` the CLI uses.
 - `Tanrenai: Logout` — disconnects and removes credentials.
 - `Tanrenai: Reconnect` — restarts the subprocess.
+- `Tanrenai: Toggle Large Contexts (RLM)` — turn RLM on or off (also in the footer menu).
 - `Tanrenai: Use My Own Server…` — connect to a machine running `tanrenai serve`, without signing in.
+
+## Large contexts (RLM)
+
+With `tanrenai.rlm` on, big files, long tool output and older conversation turns are kept outside the model's context window and read back through tools when needed, so a session can work with far more text than the window holds. It is off by default.
+
+Turn it on or off with **Tanrenai: Toggle Large Contexts (RLM)** or the footer menu entry, which shows the current state. RLM is set up when the session starts, so toggling it reconnects and starts a new conversation; you are asked first. It works with the hosted service and with your own server.
 
 ## Using your own server (no account)
 

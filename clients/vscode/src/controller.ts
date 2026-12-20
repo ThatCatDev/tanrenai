@@ -285,6 +285,7 @@ export class Controller implements ChatViewListener {
         model: ownServer ? settings.model : '',
         agentMode: this.mode !== 'chat',
         swarmMode: this.mode === 'swarm',
+        rlmMode: settings.rlm,
         interceptedTools: INTERCEPTED_TOOLS,
         workspaceRoot: vscode.workspace.workspaceFolders?.[0]?.uri.fsPath ?? '',
       });
@@ -294,8 +295,9 @@ export class Controller implements ChatViewListener {
         model: ready.model,
         toolCount: ready.tools.length,
         ...(ownServer ? { ownServer } : {}),
+        rlm: settings.rlm,
       });
-      this.log(`ready: model=${ready.model}, tools=${ready.tools.length}`);
+      this.log(`ready: model=${ready.model}, tools=${ready.tools.length}, rlm=${settings.rlm}`);
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       const tail = rpc.recentStderr();
@@ -571,6 +573,10 @@ export class Controller implements ChatViewListener {
 
   onUseOwnServer(): void {
     void this.useOwnServer();
+  }
+
+  onToggleRlm(): void {
+    void this.toggleRlm();
   }
 
   onReconnect(): void {
@@ -946,6 +952,41 @@ export class Controller implements ChatViewListener {
   }
 
   /**
+   * Turn large contexts (RLM) on or off. The CLI sets RLM up at the
+   * handshake, so a live session is reconnected — which starts a new
+   * conversation, hence the confirmation.
+   */
+  async toggleRlm(): Promise<void> {
+    const next = !readSettings().rlm;
+    if (this.rpc) {
+      const action = next ? 'Turn on' : 'Turn off';
+      const choice = await vscode.window.showWarningMessage(
+        `Tanrenai: ${action.toLowerCase()} large contexts (RLM)?`,
+        { modal: true, detail: 'This reconnects and starts a new conversation.' },
+        action,
+      );
+      if (choice !== action) {
+        return;
+      }
+    }
+    this.applyingSettings = true;
+    try {
+      await vscode.workspace
+        .getConfiguration('tanrenai')
+        .update('rlm', next, vscode.ConfigurationTarget.Global);
+    } finally {
+      this.applyingSettings = false;
+    }
+    if (this.rpc) {
+      await this.connect();
+    } else {
+      void vscode.window.showInformationMessage(
+        `Tanrenai: large contexts (RLM) ${next ? 'on' : 'off'}.`,
+      );
+    }
+  }
+
+  /**
    * Point the extension at a server of the user's own — no account needed.
    * Asks for the URL, checks the server answers, lets the user pick one of
    * its models, saves both and connects. An empty URL goes back to the
@@ -1013,8 +1054,11 @@ export class Controller implements ChatViewListener {
       }
     }
 
+    // Ask for a model whenever the configured one is not known to be on
+    // this server — including when the list could not be fetched, where
+    // keeping the hosted default would just fail at load.
     let model = settings.model;
-    if (models.length > 0 && !models.includes(model)) {
+    if (!models.includes(model)) {
       const picked = await showServerModelPicker(models, model, url);
       if (!picked) {
         return;
@@ -1101,7 +1145,7 @@ export class Controller implements ChatViewListener {
    * effect at the next handshake.
    */
   watchSettings(): vscode.Disposable {
-    const reconnectKeys = ['tanrenai.model', 'tanrenai.serverUrl', 'tanrenai.cliPath'];
+    const reconnectKeys = ['tanrenai.model', 'tanrenai.serverUrl', 'tanrenai.cliPath', 'tanrenai.rlm'];
     const modeKey = 'tanrenai.mode';
 
     return vscode.workspace.onDidChangeConfiguration(async (event) => {
